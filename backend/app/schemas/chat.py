@@ -1,0 +1,80 @@
+"""Pydantic schemas for Cloud AI provider verification, chat streaming, and token tracking."""
+
+from __future__ import annotations
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+ProviderId = Literal["gemini"]
+
+
+class ProviderStatusItem(BaseModel):
+    id: str
+    name: str
+    locality: Literal["cloud"] = "cloud"
+    configured: bool
+    reachable: bool
+    status: Literal["ready", "not_configured", "offline", "no_models", "rate_limited", "error", "planned"]
+    message: str
+    model_count: int = 0
+
+
+class LiveModelItem(BaseModel):
+    id: str
+    display_name: str
+    provider_id: ProviderId
+    provider_name: str
+    context_window: int | None = None
+    is_free_tier: bool = True
+    available: bool = True
+    details: str = ""
+
+
+class ProvidersStatusResponse(BaseModel):
+    providers: list[ProviderStatusItem]
+    models: list[LiveModelItem]
+    has_ready_provider: bool
+
+
+class VerifyGeminiKeyRequest(BaseModel):
+    api_key: str = Field(min_length=8, max_length=512)
+    save: bool = True
+
+
+class VerifyGeminiKeyResponse(BaseModel):
+    ok: bool
+    saved: bool
+    message: str
+    models: list[LiveModelItem] = Field(default_factory=list)
+
+
+class ChatMessageInput(BaseModel):
+    role: Literal["user", "assistant", "system"]
+    content: str = Field(min_length=1, max_length=100_000)
+
+
+class ChatStreamRequest(BaseModel):
+    request_id: str | None = Field(default=None, max_length=64)
+    provider_id: ProviderId = "gemini"
+    model_id: str = Field(min_length=1, max_length=200)
+    messages: list[ChatMessageInput] = Field(min_length=1, max_length=200)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    timeout_sec: float | None = Field(default=None, ge=5.0, le=300.0)
+
+
+class ModelUsageSummary(BaseModel):
+    provider_id: str
+    model_id: str
+    request_count: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+
+
+class UsageStatsResponse(BaseModel):
+    request_count: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    monthly_limit: int
+    by_model: list[ModelUsageSummary]

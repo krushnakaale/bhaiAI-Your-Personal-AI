@@ -6,11 +6,16 @@ backend/.pytest_cache/
 .data/
 *.db
 *.sqlite
+*.dpapi.json
+.env
+.env.*
+!.env.example
 
 # Node / Frontend
 frontend/node_modules/
 frontend/dist/
 frontend/coverage/
+*.tsbuildinfo
 
 # OS / Editor
 .DS_Store

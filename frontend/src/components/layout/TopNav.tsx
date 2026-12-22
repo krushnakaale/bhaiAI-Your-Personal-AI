@@ -4,9 +4,9 @@ import {
   Check,
   ChevronDown,
   Cloud,
-  Code2,
-  HardDrive,
   Info,
+  Loader2,
+  Lock,
   Menu,
   MessageSquareDashed,
   MoreHorizontal,
@@ -14,51 +14,60 @@ import {
   Pencil,
   Pin,
   PinOff,
+  RefreshCw,
   Share2,
   SquarePen,
   Trash2,
 } from 'lucide-react';
 import type { ActiveDrawer } from '@/state/useAppStore';
-import type { Conversation, ModelCatalogEntry, SettingsSectionId } from '@/types/bhaiai';
+import type {
+  Conversation,
+  LiveModelItem,
+  ProviderId,
+  ProvidersStatusResponse,
+  SettingsSectionId,
+} from '@/types/bhaiai';
 
 interface TopNavProps {
   sidebarOpen: boolean;
-  workspaceOpen: boolean;
   activeConversation: Conversation | null;
+  draftProviderId: ProviderId;
   draftModelId: string;
   draftTemporary: boolean;
-  models: ModelCatalogEntry[];
+  providersStatus: ProvidersStatusResponse;
+  checkingProviders: boolean;
   onExpandDesktopSidebar: () => void;
   onOpenMobileSidebar: () => void;
   onNewChat: () => void;
-  onSelectModel: (modelId: string) => void;
+  onSelectModel: (providerId: ProviderId, modelId: string) => void;
+  onRefreshProviders: () => void;
   onToggleTemporary: () => void;
   onOpenDrawer: (drawer: ActiveDrawer, section?: SettingsSectionId) => void;
   onRenameConversation: (id: string, title: string) => void;
   onTogglePin: (id: string) => void;
   onToggleArchive: (id: string) => void;
   onDeleteConversation: (id: string) => void;
-  onToggleWorkspace: () => void;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
   sidebarOpen,
-  workspaceOpen,
   activeConversation,
+  draftProviderId,
   draftModelId,
   draftTemporary,
-  models,
+  providersStatus,
+  checkingProviders,
   onExpandDesktopSidebar,
   onOpenMobileSidebar,
   onNewChat,
   onSelectModel,
+  onRefreshProviders,
   onToggleTemporary,
   onOpenDrawer,
   onRenameConversation,
   onTogglePin,
   onToggleArchive,
   onDeleteConversation,
-  onToggleWorkspace,
 }) => {
   const [modelOpen, setModelOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -88,16 +97,23 @@ export const TopNav: React.FC<TopNavProps> = ({
   }, []);
 
   const currentModelId = activeConversation?.modelId ?? draftModelId;
-  const currentModel =
-    models.find((m) => m.id === currentModelId) ?? models[0];
+  const currentProviderId = activeConversation?.providerId ?? draftProviderId;
+  const currentModel: LiveModelItem | undefined = providersStatus.models.find(
+    (m) => m.id === currentModelId && m.provider_id === currentProviderId,
+  );
   const isTemporary = activeConversation ? activeConversation.temporary : draftTemporary;
+
+  const selectableCount = providersStatus.models.filter((m) => m.available).length;
+  const modelButtonLabel = checkingProviders
+    ? 'Checking Gemini models…'
+    : currentModel?.display_name ??
+      (selectableCount > 0 ? 'Select Gemini Model' : 'Configure Gemini');
 
   return (
     <header
       className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b px-3 sm:px-4"
       style={{ borderColor: 'var(--dia-border-subtle)' }}
     >
-      {/* Left: Sidebar Toggle + New Chat (when collapsed) + Model Selector */}
       <div className="flex min-w-0 items-center gap-1.5">
         <button
           type="button"
@@ -134,7 +150,6 @@ export const TopNav: React.FC<TopNavProps> = ({
           </>
         )}
 
-        {/* AI Model Selector */}
         <div ref={modelPopoverRef} className="relative">
           <button
             type="button"
@@ -147,118 +162,162 @@ export const TopNav: React.FC<TopNavProps> = ({
               color: 'var(--dia-text-primary)',
             }}
           >
-            <span className="max-w-[140px] truncate sm:max-w-[220px]">
-              {currentModel?.display_name ?? currentModelId}
+            <span className="max-w-[175px] truncate sm:max-w-[260px]">
+              {modelButtonLabel}
             </span>
-            <ChevronDown
-              size={15}
-              style={{ color: 'var(--dia-text-muted)' }}
-            />
+            <ChevronDown size={15} style={{ color: 'var(--dia-text-muted)' }} />
           </button>
 
           {modelOpen && (
             <div
               role="dialog"
               aria-label="Select AI model"
-              className="dia-glass-panel absolute left-0 top-12 z-50 w-[min(92vw,340px)] rounded-[var(--dia-radius-panel)] p-2.5"
+              className="dia-glass-panel absolute left-0 top-12 z-50 w-[min(92vw,370px)] rounded-[var(--dia-radius-panel)] p-3"
             >
-              <div className="mb-2 flex items-center justify-between px-2 pt-1">
+              <div className="mb-2 flex items-center justify-between px-1">
                 <span
                   className="text-[10px] font-semibold uppercase tracking-widest"
                   style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
                 >
-                  AI Models
+                  Cloud AI Models
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModelOpen(false);
-                    onOpenDrawer('settings', 'ai_models');
-                  }}
-                  className="cursor-pointer text-[11px] underline"
-                  style={{ color: 'var(--dia-accent)' }}
-                >
-                  Configure providers
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onRefreshProviders}
+                    aria-label="Refresh available models"
+                    className="inline-flex cursor-pointer items-center gap-1 text-[11px]"
+                    style={{ color: 'var(--dia-text-muted)' }}
+                  >
+                    {checkingProviders ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <RefreshCw size={12} />
+                    )}
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModelOpen(false);
+                      onOpenDrawer('settings', 'ai_models');
+                    }}
+                    className="cursor-pointer text-[11px] underline"
+                    style={{ color: 'var(--dia-accent)' }}
+                  >
+                    AI Settings
+                  </button>
+                </div>
               </div>
 
-              <div className="max-h-72 space-y-1 overflow-y-auto">
-                {models.map((model) => {
-                  const selected = model.id === currentModelId;
-                  return (
-                    <button
-                      key={model.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectModel(model.id);
-                        setModelOpen(false);
-                      }}
-                      className="flex w-full cursor-pointer items-start gap-2.5 rounded-[var(--dia-radius-card)] border px-3 py-2 text-left transition"
-                      style={{
-                        borderColor: selected
-                          ? 'var(--dia-accent-border)'
-                          : 'transparent',
-                        background: selected
-                          ? 'var(--dia-accent-soft)'
-                          : 'transparent',
-                      }}
-                    >
-                      <span
-                        className="mt-0.5 w-4 shrink-0"
-                        style={{ color: 'var(--dia-accent)' }}
-                      >
-                        {selected && <Check size={14} />}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-medium">
-                            {model.display_name}
-                          </span>
-                          {model.locality === 'local' ? (
-                            <HardDrive size={11} style={{ color: 'var(--dia-text-muted)' }} />
-                          ) : (
-                            <Cloud size={11} style={{ color: 'var(--dia-text-dim)' }} />
-                          )}
-                        </div>
-                        <div
-                          className="mt-0.5 text-[10px]"
-                          style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
-                        >
-                          {model.provider_name} · {Math.round(model.context_window / 1000)}k ctx
-                        </div>
+              {providersStatus.models.length === 0 ? (
+                <div
+                  className="space-y-2.5 rounded-[var(--dia-radius-card)] border p-3 text-xs"
+                  style={{
+                    borderColor: 'var(--dia-border-subtle)',
+                    background: 'var(--dia-bg-surface)',
+                  }}
+                >
+                  <p className="font-medium" style={{ color: 'var(--dia-text-primary)' }}>
+                    Google Gemini API key required
+                  </p>
+                  <div className="space-y-1.5 text-[11px]" style={{ color: 'var(--dia-text-muted)' }}>
+                    {providersStatus.providers.map((p) => (
+                      <div key={p.id}>
+                        <strong style={{ color: 'var(--dia-text-secondary)' }}>{p.name}:</strong>{' '}
+                        {p.message}
                       </div>
-                      <span
-                        className="shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase"
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModelOpen(false);
+                      onOpenDrawer('settings', 'ai_models');
+                    }}
+                    className="w-full cursor-pointer rounded-[var(--dia-radius-control)] py-1.5 text-xs font-medium text-white"
+                    style={{ background: 'var(--dia-gradient-cta)' }}
+                  >
+                    Configure Gemini API Key
+                  </button>
+                </div>
+              ) : (
+                <div className="max-h-72 space-y-1 overflow-y-auto">
+                  {providersStatus.models.map((model) => {
+                    const selected =
+                      model.id === currentModelId && model.provider_id === currentProviderId;
+                    return (
+                      <button
+                        key={`${model.provider_id}:${model.id}`}
+                        type="button"
+                        disabled={!model.available}
+                        onClick={() => {
+                          if (!model.available) return;
+                          onSelectModel(model.provider_id, model.id);
+                          setModelOpen(false);
+                        }}
+                        className={`flex w-full items-start gap-2.5 rounded-[var(--dia-radius-card)] border px-3 py-2 text-left transition ${
+                          model.available ? 'cursor-pointer' : 'cursor-not-allowed opacity-55'
+                        }`}
                         style={{
-                          fontFamily: 'var(--font-mono)',
-                          borderColor: 'var(--dia-border)',
-                          color: 'var(--dia-text-muted)',
+                          borderColor: selected ? 'var(--dia-accent-border)' : 'transparent',
+                          background: selected ? 'var(--dia-accent-soft)' : 'transparent',
                         }}
                       >
-                        {model.availability === 'offline' ? 'Offline' : 'Setup Ph3'}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <span
+                          className="mt-0.5 w-4 shrink-0"
+                          style={{ color: 'var(--dia-accent)' }}
+                        >
+                          {selected ? (
+                            <Check size={14} />
+                          ) : !model.available ? (
+                            <Lock size={13} style={{ color: 'var(--dia-text-dim)' }} />
+                          ) : null}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-medium">
+                              {model.display_name}
+                            </span>
+                            <Cloud size={11} style={{ color: 'var(--dia-text-dim)' }} />
+                          </div>
+                          <div
+                            className="mt-0.5 text-[10px]"
+                            style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
+                          >
+                            {model.details}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase ${
+                            model.is_free_tier
+                              ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300'
+                              : model.available
+                                ? 'border-amber-400/25 bg-amber-400/10 text-amber-300'
+                                : 'border-white/10 bg-white/5 text-slate-400'
+                          }`}
+                          style={{ fontFamily: 'var(--font-mono)' }}
+                        >
+                          {model.is_free_tier ? 'Free' : model.available ? 'Paid' : 'Locked'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
       </div>
 
-      {/* Center / Subtle Conversation Title on Desktop */}
       {activeConversation && (
         <div className="hidden lg:flex min-w-0 max-w-xs items-center gap-2">
-          <span
-            className="truncate text-xs font-medium"
-            style={{ color: 'var(--dia-text-muted)' }}
-          >
+          <span className="truncate text-xs font-medium" style={{ color: 'var(--dia-text-muted)' }}>
             {activeConversation.title}
           </span>
         </div>
       )}
 
-      {/* Right: Info, Temporary Chat, Share, Options */}
       <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
@@ -291,7 +350,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           type="button"
           onClick={() => onOpenDrawer('share')}
           aria-label="Share conversation"
-          title="Share or export conversation"
+          title="Export conversation"
           className="cursor-pointer rounded-[var(--dia-radius-control)] p-2 transition hover:bg-white/10"
           style={{ color: 'var(--dia-text-secondary)' }}
         >
@@ -312,23 +371,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           </button>
 
           {optionsOpen && (
-            <div className="dia-glass-panel absolute right-0 top-11 z-50 w-52 rounded-[var(--dia-radius-card)] p-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  onToggleWorkspace();
-                  setOptionsOpen(false);
-                }}
-                className="flex w-full cursor-pointer items-center justify-between rounded-[var(--dia-radius-control)] px-2.5 py-2 transition hover:bg-white/10"
-              >
-                <span className="flex items-center gap-2">
-                  <Code2 size={14} /> Developer Workspace
-                </span>
-                <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-accent)' }}>
-                  {workspaceOpen ? 'Open' : 'Off'}
-                </span>
-              </button>
-
+            <div className="dia-glass-panel absolute right-0 top-11 z-50 w-48 rounded-[var(--dia-radius-card)] p-1.5 text-xs">
               {activeConversation ? (
                 <>
                   {renaming ? (
@@ -400,11 +443,8 @@ export const TopNav: React.FC<TopNavProps> = ({
                   </button>
                 </>
               ) : (
-                <div
-                  className="px-2.5 py-2 text-[11px]"
-                  style={{ color: 'var(--dia-text-dim)' }}
-                >
-                  Send a message to enable per-chat actions.
+                <div className="px-2.5 py-2 text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
+                  Send a message to manage this conversation.
                 </div>
               )}
             </div>

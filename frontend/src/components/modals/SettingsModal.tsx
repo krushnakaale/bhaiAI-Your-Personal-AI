@@ -1,43 +1,45 @@
 import React, { useState } from 'react';
 import {
   Activity,
-  Brain,
-  Code2,
+  CheckCircle2,
   Cpu,
   Database,
   Download,
-  GitBranch,
-  Globe,
   Info,
-  Lock,
-  Mic,
+  KeyRound,
+  Loader2,
   Palette,
   Power,
   RotateCcw,
-  ShieldCheck,
   Sparkles,
+  Trash2,
   UserCheck,
-  Workflow,
+  Wifi,
   X,
 } from 'lucide-react';
+import { api } from '@/services/api';
 import type {
   BhaiAISettings,
   DeepPartial,
   DiaAtmosphere,
-  IntelligenceMode,
-  PermissionDecision,
+  ProvidersStatusResponse,
   SettingsSectionId,
   ThemeMode,
+  UsageStatsResponse,
 } from '@/types/bhaiai';
 
 interface SettingsModalProps {
   initialSection: SettingsSectionId;
   settings: BhaiAISettings;
+  providersStatus: ProvidersStatusResponse;
+  usageStats: UsageStatsResponse | null;
   backendOnline: boolean;
   syncError: string | null;
   onClose: () => void;
   onUpdate: (patch: DeepPartial<BhaiAISettings>) => Promise<void>;
   onReset: () => Promise<void>;
+  onRefreshProviders: () => Promise<ProvidersStatusResponse>;
+  onResetUsage: () => Promise<void>;
 }
 
 const SECTIONS: Array<{
@@ -50,16 +52,7 @@ const SECTIONS: Array<{
   { id: 'ai_models', label: 'AI Models', icon: Cpu },
   { id: 'personalization', label: 'Personalization', icon: UserCheck },
   { id: 'custom_instructions', label: 'Custom Instructions', icon: Sparkles },
-  { id: 'memory', label: 'Memory', icon: Brain },
-  { id: 'voice', label: 'Voice', icon: Mic },
-  { id: 'language', label: 'Language', icon: Globe },
-  { id: 'developer_tools', label: 'Developer Tools', icon: Code2 },
-  { id: 'github', label: 'GitHub', icon: GitBranch },
-  { id: 'automation', label: 'Automation', icon: Workflow },
-  { id: 'permissions', label: 'Permissions', icon: ShieldCheck },
-  { id: 'privacy_security', label: 'Privacy & Security', icon: Lock },
   { id: 'data_management', label: 'Data Management', icon: Database },
-  { id: 'usage_statistics', label: 'Usage Statistics', icon: Activity },
   { id: 'about', label: 'About bhaiAI', icon: Info },
 ];
 
@@ -182,13 +175,83 @@ const SelectControl: React.FC<{
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialSection,
   settings,
+  providersStatus,
+  usageStats,
   backendOnline,
   syncError,
   onClose,
   onUpdate,
   onReset,
+  onRefreshProviders,
+  onResetUsage,
 }) => {
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
+
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [geminiBusy, setGeminiBusy] = useState(false);
+  const [geminiFeedback, setGeminiFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  );
+
+  const geminiProvider = providersStatus.providers.find((p) => p.id === 'gemini');
+  const plannedProviders = providersStatus.providers.filter((p) => p.status === 'planned');
+
+  const handleVerifyGemini = async () => {
+    const key = geminiKeyInput.trim();
+    if (!key || geminiBusy) return;
+    setGeminiBusy(true);
+    setGeminiFeedback(null);
+    try {
+      const res = await api.verifyGeminiKey(key, true);
+      setGeminiFeedback({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        setGeminiKeyInput('');
+        await onRefreshProviders();
+      }
+    } catch (err) {
+      setGeminiFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to verify Gemini API key.',
+      });
+    } finally {
+      setGeminiBusy(false);
+    }
+  };
+
+  const handleTestSavedGemini = async () => {
+    if (geminiBusy) return;
+    setGeminiBusy(true);
+    setGeminiFeedback(null);
+    try {
+      const res = await api.testSavedGemini();
+      setGeminiFeedback({ ok: res.ok, text: res.message });
+      await onRefreshProviders();
+    } catch (err) {
+      setGeminiFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Connectivity test failed.',
+      });
+    } finally {
+      setGeminiBusy(false);
+    }
+  };
+
+  const handleRemoveGeminiKey = async () => {
+    setGeminiBusy(true);
+    setGeminiFeedback(null);
+    try {
+      await api.deleteGeminiKey();
+      await onRefreshProviders();
+      setGeminiFeedback({ ok: true, text: 'Stored Gemini API key removed.' });
+    } catch (err) {
+      setGeminiFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Could not remove Gemini key.',
+      });
+    } finally {
+      setGeminiBusy(false);
+    }
+  };
 
   const exportSettingsFile = () => {
     const url = URL.createObjectURL(
@@ -212,24 +275,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="dia-glass-modal flex h-[min(86vh,720px)] w-full max-w-4xl flex-col overflow-hidden rounded-[var(--dia-radius-modal)]"
+        className="dia-glass-modal flex h-[min(86vh,740px)] w-full max-w-4xl flex-col overflow-hidden rounded-[var(--dia-radius-modal)]"
       >
-        {/* Header */}
         <div
           className="flex items-center justify-between border-b px-5 py-4"
           style={{ borderColor: 'var(--dia-border-subtle)' }}
         >
           <div>
-            <h2
-              className="text-lg font-semibold"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
+            <h2 className="text-lg font-semibold" style={{ fontFamily: 'var(--font-display)' }}>
               Settings
             </h2>
             <p className="text-[11px]" style={{ color: 'var(--dia-text-muted)' }}>
               {backendOnline
                 ? 'Synced with local SQLite backend'
-                : syncError ?? 'Local cache active (start FastAPI backend to sync SQLite)'}
+                : syncError ?? 'Local cache active (start FastAPI backend to sync)'}
             </p>
           </div>
           <button
@@ -243,11 +302,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Body: Left 16-Section Nav + Right Content */}
         <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           <nav
             aria-label="Settings sections"
-            className="flex shrink-0 gap-1 overflow-x-auto border-b p-2.5 sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r"
+            className="flex shrink-0 gap-1 overflow-x-auto border-b p-2.5 sm:w-52 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r"
             style={{ borderColor: 'var(--dia-border-subtle)' }}
           >
             {SECTIONS.map((item) => {
@@ -274,7 +332,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-5">
             {section === 'general' && (
-              <Group title="General Preferences">
+              <Group title="Chat Behavior">
                 <Row
                   label="Auto-generate conversation titles"
                   description="Derives concise titles from your first prompt."
@@ -296,20 +354,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </Row>
                 <Row
-                  label="Show token & model badges"
-                  description="Displays active model metadata on assistant messages."
+                  label="Show token badges"
+                  description="Displays actual prompt/completion token usage returned by Gemini."
                 >
                   <Switch
                     checked={settings.general.show_token_badges}
-                    label="Show token & model badges"
+                    label="Show token badges"
                     onChange={(v) => void onUpdate({ general: { show_token_badges: v } })}
                   />
                 </Row>
-                <Row label="Launch at startup" description="Desktop autostart preference (Phase 13).">
+                <Row
+                  label="Default new chats to Temporary Chat"
+                  description="Keeps new sessions out of browser history."
+                >
                   <Switch
-                    checked={settings.general.launch_at_startup}
-                    label="Launch at startup"
-                    onChange={(v) => void onUpdate({ general: { launch_at_startup: v } })}
+                    checked={settings.privacy_security.temporary_chat_default}
+                    label="Default temporary chat"
+                    onChange={(v) =>
+                      void onUpdate({ privacy_security: { temporary_chat_default: v } })
+                    }
                   />
                 </Row>
               </Group>
@@ -423,75 +486,250 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {section === 'ai_models' && (
               <div className="space-y-5">
                 <Group
-                  title="Default Routing"
-                  hint="Provider adapters & OS credential key storage attach in Phase 03."
+                  title="Google Gemini API (Primary Cloud Provider)"
+                  hint="Encrypted locally via Windows DPAPI. Models are discovered dynamically from Google Gemini."
                 >
-                  <Row label="Default provider">
-                    <SelectControl
-                      label="Default provider"
-                      value={settings.ai_models.default_provider}
-                      options={[
-                        ['gemini', 'Google Gemini'],
-                        ['openai', 'OpenAI'],
-                        ['anthropic', 'Anthropic Claude'],
-                        ['deepseek', 'DeepSeek'],
-                        ['ollama', 'Ollama (Local)'],
-                        ['custom', 'Custom OpenAI-Compatible'],
-                      ]}
-                      onChange={(v) =>
-                        void onUpdate({
-                          ai_models: {
-                            default_provider: v as BhaiAISettings['ai_models']['default_provider'],
-                          },
-                        })
-                      }
-                    />
-                  </Row>
-                  <Row label="Default intelligence mode">
-                    <SelectControl
-                      label="Default intelligence mode"
-                      value={settings.ai_models.default_mode}
-                      options={[
-                        ['chat', 'Chat'],
-                        ['thinking', 'Thinking'],
-                        ['developer', 'Developer'],
-                        ['project', 'Project'],
-                        ['research', 'Research'],
-                        ['automation', 'Automation'],
-                      ]}
-                      onChange={(v) =>
-                        void onUpdate({ ai_models: { default_mode: v as IntelligenceMode } })
-                      }
-                    />
-                  </Row>
-                  <Row label="Stream responses in real time">
+                  <div className="space-y-3 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <KeyRound size={15} style={{ color: 'var(--dia-accent)' }} />
+                        <div>
+                          <div className="text-xs font-medium">API Credential</div>
+                          <div className="text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
+                            {geminiProvider?.message ||
+                              'Enter your Gemini API key to verify and discover models.'}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] uppercase ${
+                          geminiProvider?.status === 'ready'
+                            ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
+                            : 'border-amber-400/30 bg-amber-400/10 text-amber-300'
+                        }`}
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                      >
+                        {geminiProvider?.status === 'ready'
+                          ? `Ready (${geminiProvider.model_count})`
+                          : geminiProvider?.configured
+                            ? 'Error'
+                            : 'Missing'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="password"
+                        value={geminiKeyInput}
+                        onChange={(e) => setGeminiKeyInput(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && void handleVerifyGemini()}
+                        placeholder={
+                          geminiProvider?.configured
+                            ? 'Paste a new Gemini API key to replace stored key'
+                            : 'AIza...'
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-label="Gemini API key"
+                        className="min-w-0 flex-1 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs outline-none"
+                        style={{
+                          borderColor: 'var(--dia-border)',
+                          background: 'var(--dia-bg-input)',
+                          fontFamily: 'var(--font-mono)',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleVerifyGemini()}
+                        disabled={geminiBusy || !geminiKeyInput.trim()}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40"
+                        style={{ background: 'var(--dia-gradient-cta)' }}
+                      >
+                        {geminiBusy ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <CheckCircle2 size={13} />
+                        )}
+                        Verify & Save
+                      </button>
+
+                      {geminiProvider?.configured && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleTestSavedGemini()}
+                            disabled={geminiBusy}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs"
+                            style={{ borderColor: 'var(--dia-border)' }}
+                          >
+                            <Wifi size={13} /> Test Connection
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveGeminiKey()}
+                            disabled={geminiBusy}
+                            aria-label="Remove stored Gemini API key"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-300"
+                          >
+                            <Trash2 size={13} /> Remove
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    {geminiFeedback && (
+                      <p
+                        className={`text-[11px] ${
+                          geminiFeedback.ok ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {geminiFeedback.text}
+                      </p>
+                    )}
+                  </div>
+                </Group>
+
+                <Group
+                  title="Model & Quota Policy"
+                  hint="Protects against unintended paid-model charges and rate-limit interruptions."
+                >
+                  <Row
+                    label="Prefer eligible free-tier models"
+                    description="Ranks Flash / free-tier eligible models first."
+                  >
                     <Switch
-                      checked={settings.ai_models.stream_responses}
-                      label="Stream responses"
-                      onChange={(v) => void onUpdate({ ai_models: { stream_responses: v } })}
-                    />
-                  </Row>
-                  <Row label="Ollama endpoint URL">
-                    <input
-                      value={settings.ai_models.ollama_base_url}
-                      onChange={(e) =>
-                        void onUpdate({ ai_models: { ollama_base_url: e.target.value } })
-                      }
-                      aria-label="Ollama endpoint URL"
-                      className="w-52 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs outline-none"
-                      style={{
-                        borderColor: 'var(--dia-border)',
-                        background: 'var(--dia-bg-input)',
-                        fontFamily: 'var(--font-mono)',
+                      checked={settings.ai_models.prefer_free_tier}
+                      label="Prefer eligible free-tier models"
+                      onChange={async (v) => {
+                        await onUpdate({ ai_models: { prefer_free_tier: v } });
+                        await onRefreshProviders();
                       }}
                     />
                   </Row>
+                  <Row
+                    label="Auto-fallback on rate limit (429)"
+                    description="Automatically tries the next eligible free-tier model if rate-limited."
+                  >
+                    <Switch
+                      checked={settings.ai_models.enable_free_fallback}
+                      label="Auto-fallback on rate limit"
+                      onChange={(v) =>
+                        void onUpdate({ ai_models: { enable_free_fallback: v } })
+                      }
+                    />
+                  </Row>
+                  <Row
+                    label="Allow non-free-tier / paid models"
+                    description="Disabled by default so paid Pro models require your explicit approval."
+                  >
+                    <Switch
+                      checked={settings.ai_models.allow_paid_models}
+                      label="Allow non-free-tier models"
+                      onChange={async (v) => {
+                        await onUpdate({ ai_models: { allow_paid_models: v } });
+                        await onRefreshProviders();
+                      }}
+                    />
+                  </Row>
+                  <Row
+                    label="Temperature"
+                    description="Controls response creativity (0.0 deterministic — 2.0 creative)."
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        aria-label="Temperature"
+                        min="0"
+                        max="2"
+                        step="0.1"
+                        value={settings.ai_models.temperature}
+                        onChange={(e) =>
+                          void onUpdate({
+                            ai_models: { temperature: Number(e.target.value) },
+                          })
+                        }
+                        className="w-28 cursor-pointer accent-cyan-400"
+                      />
+                      <span
+                        className="w-8 text-right text-xs"
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                      >
+                        {settings.ai_models.temperature.toFixed(1)}
+                      </span>
+                    </div>
+                  </Row>
+                  <Row label="Request timeout">
+                    <SelectControl
+                      label="Request timeout"
+                      value={String(settings.ai_models.timeout_sec)}
+                      options={[
+                        ['30', '30 seconds'],
+                        ['60', '60 seconds'],
+                        ['120', '120 seconds'],
+                        ['180', '180 seconds'],
+                      ]}
+                      onChange={(v) =>
+                        void onUpdate({ ai_models: { timeout_sec: Number(v) } })
+                      }
+                    />
+                  </Row>
                 </Group>
+
+                <Group title="Token Usage Tracking (SQLite)">
+                  <Row
+                    label="Recorded usage"
+                    description={
+                      usageStats
+                        ? `${usageStats.request_count} request(s) · ${usageStats.prompt_tokens.toLocaleString()} in / ${usageStats.completion_tokens.toLocaleString()} out`
+                        : 'Loading usage statistics…'
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="inline-flex items-center gap-1 text-xs"
+                        style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-accent)' }}
+                      >
+                        <Activity size={13} />
+                        {usageStats ? usageStats.total_tokens.toLocaleString() : 0} tok
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void onResetUsage()}
+                        className="cursor-pointer rounded-[var(--dia-radius-control)] border px-2 py-1 text-[11px]"
+                        style={{ borderColor: 'var(--dia-border)' }}
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </Row>
+                </Group>
+
+                {plannedProviders.length > 0 && (
+                  <Group
+                    title="Secondary Cloud Providers"
+                    hint="Activated sequentially after Google Gemini chat verification."
+                  >
+                    {plannedProviders.map((p) => (
+                      <Row key={p.id} label={p.name} description={p.message}>
+                        <span
+                          className="rounded-full border px-2.5 py-0.5 text-[10px] uppercase"
+                          style={{
+                            fontFamily: 'var(--font-mono)',
+                            borderColor: 'var(--dia-border)',
+                            color: 'var(--dia-text-dim)',
+                          }}
+                        >
+                          Next
+                        </span>
+                      </Row>
+                    ))}
+                  </Group>
+                )}
               </div>
             )}
 
             {section === 'personalization' && (
-              <Group title="User Profile & Tone">
+              <Group title="User Profile & Tone" hint="Included in system instructions sent to Gemini.">
                 <Row label="Display name">
                   <input
                     value={settings.personalization.display_name}
@@ -539,7 +777,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }
                   />
                 </Row>
-                <Row label="Enable personalization">
+                <Row label="Include profile in AI prompt">
                   <Switch
                     checked={settings.personalization.enable_personalization}
                     label="Enable personalization"
@@ -552,13 +790,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {section === 'custom_instructions' && (
-              <Group title="Custom Instructions" hint="Persisted to SQLite and applied to AI sessions starting Phase 03.">
+              <Group title="Custom Instructions" hint="Injected directly into Google Gemini systemInstruction.">
                 <div className="space-y-3 p-4">
                   <div>
-                    <label
-                      htmlFor="ci-about"
-                      className="mb-1.5 block text-xs font-medium"
-                    >
+                    <label htmlFor="ci-about" className="mb-1.5 block text-xs font-medium">
                       What should bhaiAI know about you?
                     </label>
                     <textarea
@@ -570,7 +805,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           custom_instructions: { about_user: e.target.value },
                         })
                       }
-                      placeholder="Stack preferences, OS, hardware constraints, workflow style…"
+                      placeholder="Stack preferences, OS, coding style…"
                       className="w-full rounded-[var(--dia-radius-control)] border p-2.5 text-xs outline-none"
                       style={{
                         borderColor: 'var(--dia-border)',
@@ -579,10 +814,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label
-                      htmlFor="ci-style"
-                      className="mb-1.5 block text-xs font-medium"
-                    >
+                    <label htmlFor="ci-style" className="mb-1.5 block text-xs font-medium">
                       How should bhaiAI respond?
                     </label>
                     <textarea
@@ -603,10 +835,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </div>
                 </div>
-                <Row label="Apply to new conversations">
+                <Row label="Apply to AI conversations">
                   <Switch
                     checked={settings.custom_instructions.apply_to_new_chats}
-                    label="Apply to new conversations"
+                    label="Apply to AI conversations"
                     onChange={(v) =>
                       void onUpdate({ custom_instructions: { apply_to_new_chats: v } })
                     }
@@ -615,319 +847,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </Group>
             )}
 
-            {section === 'memory' && (
-              <Group title="Personal Memory Policy" hint="Semantic retrieval & memory inspector arrive in Phase 04.">
-                <Row label="Enable persistent memory">
-                  <Switch
-                    checked={settings.memory.enabled}
-                    label="Enable persistent memory"
-                    onChange={(v) => void onUpdate({ memory: { enabled: v } })}
-                  />
-                </Row>
-                <Row label="Auto-save technology preferences">
-                  <Switch
-                    checked={settings.memory.auto_save_preferences}
-                    label="Auto-save preferences"
-                    onChange={(v) => void onUpdate({ memory: { auto_save_preferences: v } })}
-                  />
-                </Row>
-                <Row label="Isolate project memories">
-                  <Switch
-                    checked={settings.memory.isolate_project_memories}
-                    label="Isolate project memories"
-                    onChange={(v) =>
-                      void onUpdate({ memory: { isolate_project_memories: v } })
-                    }
-                  />
-                </Row>
-                <Row label="Block saving passwords & credentials">
-                  <Switch
-                    checked={settings.memory.redact_sensitive_data}
-                    label="Redact sensitive data"
-                    onChange={(v) => void onUpdate({ memory: { redact_sensitive_data: v } })}
-                  />
-                </Row>
-              </Group>
-            )}
-
-            {section === 'voice' && (
-              <Group title="Voice Assistant">
-                <Row label="Enable voice controls">
-                  <Switch
-                    checked={settings.voice.enabled}
-                    label="Enable voice controls"
-                    onChange={(v) => void onUpdate({ voice: { enabled: v } })}
-                  />
-                </Row>
-                <Row label="Primary speech language">
-                  <SelectControl
-                    label="Speech language"
-                    value={settings.voice.input_language}
-                    options={[
-                      ['en-IN', 'English (India)'],
-                      ['en-US', 'English (US)'],
-                      ['hi-IN', 'Hindi (हिन्दी)'],
-                      ['mr-IN', 'Marathi (मराठी)'],
-                    ]}
-                    onChange={(v) =>
-                      void onUpdate({
-                        voice: {
-                          input_language: v as BhaiAISettings['voice']['input_language'],
-                        },
-                      })
-                    }
-                  />
-                </Row>
-                <Row label="Text-to-speech responses (Phase 10)">
-                  <Switch
-                    checked={settings.voice.tts_enabled}
-                    label="TTS responses"
-                    onChange={(v) => void onUpdate({ voice: { tts_enabled: v } })}
-                  />
-                </Row>
-                <Row label="Interruptible speech output">
-                  <Switch
-                    checked={settings.voice.interruptible_speech}
-                    label="Interruptible speech"
-                    onChange={(v) => void onUpdate({ voice: { interruptible_speech: v } })}
-                  />
-                </Row>
-              </Group>
-            )}
-
-            {section === 'language' && (
-              <Group title="Language">
-                <Row label="Interface language">
-                  <SelectControl
-                    label="Interface language"
-                    value={settings.language.ui_language}
-                    options={[
-                      ['en', 'English'],
-                      ['hi', 'Hindi (हिन्दी)'],
-                      ['mr', 'Marathi (मराठी)'],
-                    ]}
-                    onChange={(v) =>
-                      void onUpdate({
-                        language: { ui_language: v as 'en' | 'hi' | 'mr' },
-                      })
-                    }
-                  />
-                </Row>
-                <Row label="Preferred AI reply language">
-                  <SelectControl
-                    label="Reply language"
-                    value={settings.language.response_language}
-                    options={[
-                      ['auto', 'Match prompt language'],
-                      ['en', 'English'],
-                      ['hi', 'Hindi'],
-                      ['mr', 'Marathi'],
-                    ]}
-                    onChange={(v) =>
-                      void onUpdate({
-                        language: {
-                          response_language: v as 'auto' | 'en' | 'hi' | 'mr',
-                        },
-                      })
-                    }
-                  />
-                </Row>
-              </Group>
-            )}
-
-            {section === 'developer_tools' && (
-              <Group title="Developer Workspace Defaults">
-                <Row label="Auto-open workspace in Developer/Project mode">
-                  <Switch
-                    checked={settings.developer_tools.workspace_auto_open}
-                    label="Auto-open workspace"
-                    onChange={(v) =>
-                      void onUpdate({ developer_tools: { workspace_auto_open: v } })
-                    }
-                  />
-                </Row>
-                <Row label="Default terminal shell">
-                  <SelectControl
-                    label="Terminal shell"
-                    value={settings.developer_tools.terminal_shell}
-                    options={[
-                      ['powershell', 'Windows PowerShell'],
-                      ['pwsh', 'PowerShell 7'],
-                      ['cmd', 'Command Prompt'],
-                      ['bash', 'Bash / WSL'],
-                    ]}
-                    onChange={(v) =>
-                      void onUpdate({
-                        developer_tools: {
-                          terminal_shell:
-                            v as BhaiAISettings['developer_tools']['terminal_shell'],
-                        },
-                      })
-                    }
-                  />
-                </Row>
-                <Row label="Editor tab size">
-                  <SelectControl
-                    label="Editor tab size"
-                    value={String(settings.developer_tools.tab_size)}
-                    options={[
-                      ['2', '2 spaces'],
-                      ['4', '4 spaces'],
-                    ]}
-                    onChange={(v) =>
-                      void onUpdate({ developer_tools: { tab_size: Number(v) } })
-                    }
-                  />
-                </Row>
-              </Group>
-            )}
-
-            {section === 'github' && (
-              <Group title="GitHub Integration (Phase 08)">
-                <Row label="Connection status">
-                  <span
-                    className="rounded-full border px-2.5 py-0.5 text-[11px]"
-                    style={{
-                      fontFamily: 'var(--font-mono)',
-                      borderColor: 'var(--dia-border)',
-                      color: 'var(--dia-text-muted)',
-                    }}
-                  >
-                    {settings.github.connected ? 'Connected' : 'Not connected'}
-                  </span>
-                </Row>
-                <Row label="Require explicit approval before push/delete">
-                  <Switch
-                    checked={settings.github.require_push_approval}
-                    label="Require push approval"
-                    onChange={(v) =>
-                      void onUpdate({ github: { require_push_approval: v } })
-                    }
-                  />
-                </Row>
-                <Row label="AI commit message suggestions">
-                  <Switch
-                    checked={settings.github.auto_commit_suggestions}
-                    label="Commit suggestions"
-                    onChange={(v) =>
-                      void onUpdate({ github: { auto_commit_suggestions: v } })
-                    }
-                  />
-                </Row>
-              </Group>
-            )}
-
-            {section === 'automation' && (
-              <Group title="System Automation Controls">
-                <Row label="Enable automation engine (Phase 11)">
-                  <Switch
-                    checked={settings.automation.enabled}
-                    label="Enable automation"
-                    onChange={(v) => void onUpdate({ automation: { enabled: v } })}
-                  />
-                </Row>
-                <Row label="Strict workspace isolation">
-                  <Switch
-                    checked={settings.automation.workspace_isolation}
-                    label="Workspace isolation"
-                    onChange={(v) =>
-                      void onUpdate({ automation: { workspace_isolation: v } })
-                    }
-                  />
-                </Row>
-                <Row label="Confirm destructive commands">
-                  <Switch
-                    checked={settings.automation.require_confirmation_destructive}
-                    label="Confirm destructive commands"
-                    onChange={(v) =>
-                      void onUpdate({
-                        automation: { require_confirmation_destructive: v },
-                      })
-                    }
-                  />
-                </Row>
-              </Group>
-            )}
-
-            {section === 'permissions' && (
-              <Group title="Execution Permissions" hint="Enforced by the security gate in Phases 06–11.">
-                {(
-                  [
-                    ['read_files', 'Read project files'],
-                    ['write_files', 'Write or edit project files'],
-                    ['run_commands', 'Run terminal commands'],
-                    ['network_access', 'Network & web research'],
-                    ['git_push', 'Push to remote Git repositories'],
-                    ['system_automation', 'System automation tasks'],
-                  ] as Array<[keyof BhaiAISettings['permissions'], string]>
-                ).map(([key, label]) => (
-                  <Row key={key} label={label}>
-                    <SelectControl
-                      label={label}
-                      value={settings.permissions[key]}
-                      options={[
-                        ['allow', 'Allow'],
-                        ['ask', 'Ask'],
-                        ['deny', 'Deny'],
-                      ]}
-                      onChange={(v) =>
-                        void onUpdate({
-                          permissions: { [key]: v as PermissionDecision },
-                        })
-                      }
-                    />
-                  </Row>
-                ))}
-              </Group>
-            )}
-
-            {section === 'privacy_security' && (
-              <Group title="Privacy & Security">
-                <Row label="Redact secrets in audit logs">
-                  <Switch
-                    checked={settings.privacy_security.redact_secrets_in_logs}
-                    label="Redact secrets"
-                    onChange={(v) =>
-                      void onUpdate({ privacy_security: { redact_secrets_in_logs: v } })
-                    }
-                  />
-                </Row>
-                <Row label="Treat external files & web text as untrusted">
-                  <Switch
-                    checked={settings.privacy_security.treat_external_as_untrusted}
-                    label="Untrusted external boundary"
-                    onChange={(v) =>
-                      void onUpdate({
-                        privacy_security: { treat_external_as_untrusted: v },
-                      })
-                    }
-                  />
-                </Row>
-                <Row label="Default new sessions to Temporary Chat">
-                  <Switch
-                    checked={settings.privacy_security.temporary_chat_default}
-                    label="Default temporary chat"
-                    onChange={(v) =>
-                      void onUpdate({
-                        privacy_security: { temporary_chat_default: v },
-                      })
-                    }
-                  />
-                </Row>
-              </Group>
-            )}
-
             {section === 'data_management' && (
-              <Group title="Settings & Local Data">
-                <Row label="Auto-backup project changes (Phase 06)">
-                  <Switch
-                    checked={settings.data_management.auto_backup_projects}
-                    label="Auto-backup projects"
-                    onChange={(v) =>
-                      void onUpdate({ data_management: { auto_backup_projects: v } })
-                    }
-                  />
-                </Row>
+              <Group title="Settings Management">
                 <Row label="Export settings JSON">
                   <button
                     type="button"
@@ -938,7 +859,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <Download size={13} /> Export
                   </button>
                 </Row>
-                <Row label="Reset all settings to defaults">
+                <Row label="Reset settings to defaults">
                   <button
                     type="button"
                     onClick={() => void onReset()}
@@ -946,30 +867,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     <RotateCcw size={13} /> Reset
                   </button>
-                </Row>
-              </Group>
-            )}
-
-            {section === 'usage_statistics' && (
-              <Group title="Usage Statistics">
-                <Row label="Track local token usage">
-                  <Switch
-                    checked={settings.usage_statistics.track_local_tokens}
-                    label="Track local token usage"
-                    onChange={(v) =>
-                      void onUpdate({ usage_statistics: { track_local_tokens: v } })
-                    }
-                  />
-                </Row>
-                <Row label="Monthly token limit budget">
-                  <span style={{ fontFamily: 'var(--font-mono)' }} className="text-xs">
-                    {settings.ai_models.monthly_token_limit.toLocaleString()} tokens
-                  </span>
-                </Row>
-                <Row label="Recorded Phase 02 tokens">
-                  <span style={{ fontFamily: 'var(--font-mono)' }} className="text-xs">
-                    0 (provider runtime starts Phase 03)
-                  </span>
                 </Row>
               </Group>
             )}
@@ -984,9 +881,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Row label="Developer">
                   <span className="text-xs">{settings.about.developer}</span>
                 </Row>
-                <Row label="Tagline">
+                <Row label="Architecture">
                   <span className="text-xs" style={{ color: 'var(--dia-text-muted)' }}>
-                    {settings.about.tagline}
+                    {settings.about.architecture}
                   </span>
                 </Row>
                 <Row label="Visual Theme">

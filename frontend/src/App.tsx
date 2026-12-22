@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { MessageList } from '@/components/chat/MessageList';
 import { WelcomeScreen } from '@/components/chat/WelcomeScreen';
 import { ChatComposer } from '@/components/composer/ChatComposer';
@@ -6,17 +6,21 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { TopNav } from '@/components/layout/TopNav';
 import { FeatureDrawers } from '@/components/modals/FeatureDrawers';
 import { SettingsModal } from '@/components/modals/SettingsModal';
-import { WorkspaceDrawer } from '@/components/workspace/WorkspaceDrawer';
 import { getActiveMessagePath, useAppStore } from '@/state/useAppStore';
 import { applyDiaThemeToDocument, useSettingsStore } from '@/state/useSettingsStore';
 
 export default function App() {
   const {
     settings,
-    catalog,
+    providersStatus,
+    usageStats,
+    checkingProviders,
     backendOnline,
     syncError,
     hydrate,
+    refreshProviders,
+    refreshUsage,
+    resetUsage,
     updateSettings,
     resetSettings,
   } = useSettingsStore();
@@ -25,48 +29,50 @@ export default function App() {
     conversations,
     activeConversationId,
     draftTemporary,
+    draftProviderId,
     draftModelId,
-    draftMode,
-    draftProjectId,
     sidebarOpen,
     mobileSidebarOpen,
-    workspaceOpen,
-    workspaceWidthPx,
     activeDrawer,
     settingsSection,
     isGenerating,
-    projects,
+    chatError,
     setSidebarOpen,
     setMobileSidebarOpen,
-    setWorkspaceOpen,
-    setWorkspaceWidthPx,
     openDrawer,
     closeDrawer,
+    clearChatError,
+    syncSelectionWithAvailableModels,
     startNewChat,
     selectConversation,
-    setConversationModel,
-    setConversationMode,
+    setSelectedModel,
     toggleTemporaryDraft,
     renameConversation,
     togglePinConversation,
     toggleArchiveConversation,
     deleteConversation,
-    submitPrompt,
-    editMessageBranch,
+    sendMessage,
+    regenerateResponse,
+    editAndResend,
     switchBranch,
     stopGeneration,
-    createProject,
-    selectProject,
-    deleteProject,
   } = useAppStore();
-
-  const [regenNotice, setRegenNotice] = useState<string | null>(null);
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
 
-  // Listen to OS system light/dark preference changes when theme_mode === 'system'
+  useEffect(() => {
+    syncSelectionWithAvailableModels(
+      providersStatus.models,
+      settings.ai_models.default_model,
+    );
+  }, [
+    providersStatus.models,
+    settings.ai_models.default_model,
+    syncSelectionWithAvailableModels,
+  ]);
+
   useEffect(() => {
     if (settings.appearance.theme_mode !== 'system' || !window.matchMedia) return;
     const mq = window.matchMedia('(prefers-color-scheme: light)');
@@ -75,7 +81,6 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [settings]);
 
-  // Global ChatGPT-style keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey;
@@ -86,8 +91,6 @@ export default function App() {
         event.preventDefault();
         startNewChat({
           temporary: settings.privacy_security.temporary_chat_default,
-          modelId: settings.ai_models.default_model,
-          mode: settings.ai_models.default_mode,
         });
       } else if (mod && event.key.toLowerCase() === 'b') {
         event.preventDefault();
@@ -103,8 +106,6 @@ export default function App() {
     closeDrawer,
     openDrawer,
     setSidebarOpen,
-    settings.ai_models.default_mode,
-    settings.ai_models.default_model,
     settings.privacy_security.temporary_chat_default,
     sidebarOpen,
     startNewChat,
@@ -120,49 +121,37 @@ export default function App() {
     [activeConversation],
   );
 
-  const currentProjectId = activeConversation?.projectId ?? draftProjectId;
-  const activeProject = useMemo(
-    () => projects.find((p) => p.id === currentProjectId) ?? null,
-    [projects, currentProjectId],
-  );
-
-  const libraryCount = useMemo(() => {
-    let count = 0;
-    for (const conv of conversations) {
-      for (const node of Object.values(conv.nodes)) {
-        count += node.attachments?.length ?? 0;
-      }
-    }
-    return count;
-  }, [conversations]);
-
+  const currentProviderId = activeConversation?.providerId ?? draftProviderId;
   const currentModelId = activeConversation?.modelId ?? draftModelId;
-  const currentMode = activeConversation?.mode ?? draftMode;
+
+  const handleModelSelection = (providerId: 'gemini', modelId: string) => {
+    setSelectedModel(providerId, modelId);
+    void updateSettings({
+      ai_models: { default_provider: providerId, default_model: modelId },
+    });
+  };
 
   const composerElement = (
     <ChatComposer
-      mode={currentMode}
+      providerId={currentProviderId}
       modelId={currentModelId}
-      models={catalog.models}
+      models={providersStatus.models}
+      hasReadyProvider={providersStatus.has_ready_provider}
+      checkingProviders={checkingProviders}
       sendWithEnter={settings.general.send_with_enter}
       isGenerating={isGenerating}
-      onChangeMode={(mode) => {
-        setConversationMode(mode);
-        if (
-          settings.developer_tools.workspace_auto_open &&
-          (mode === 'developer' || mode === 'project')
-        ) {
-          setWorkspaceOpen(true);
-        }
-      }}
-      onChangeModel={setConversationModel}
-      onSubmit={(payload) => {
-        setRegenNotice(null);
-        submitPrompt({
-          ...payload,
+      onChangeModel={handleModelSelection}
+      onOpenAiSettings={() => openDrawer('settings', 'ai_models')}
+      onSubmit={(content) =>
+        void sendMessage({
+          content,
+          availableModels: providersStatus.models,
           autoTitle: settings.general.auto_generate_titles,
-        });
-      }}
+          temperature: settings.ai_models.temperature,
+          timeoutSec: settings.ai_models.timeout_sec,
+          onUsageRecorded: () => void refreshUsage(),
+        })
+      }
       onStop={stopGeneration}
     />
   );
@@ -176,7 +165,6 @@ export default function App() {
         color: 'var(--dia-text-primary)',
       }}
     >
-      {/* DIA Ambient Glowing Orbs */}
       {settings.appearance.ambient_glow && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <div
@@ -194,20 +182,15 @@ export default function App() {
         </div>
       )}
 
-      {/* DIA 32px Architectural Grid Backdrop */}
       {settings.appearance.background_grid && (
         <div className="dia-grid-pattern pointer-events-none absolute inset-0 opacity-60" />
       )}
 
-      {/* Left Sidebar */}
       <Sidebar
         conversations={conversations}
         activeConversationId={activeConversationId}
         sidebarOpen={sidebarOpen}
         mobileSidebarOpen={mobileSidebarOpen}
-        workspaceOpen={workspaceOpen}
-        activeProjectName={activeProject?.name ?? null}
-        libraryCount={libraryCount}
         displayName={settings.personalization.display_name}
         preferredRole={settings.personalization.preferred_role}
         onCollapseDesktop={() => setSidebarOpen(false)}
@@ -215,8 +198,6 @@ export default function App() {
         onNewChat={() =>
           startNewChat({
             temporary: settings.privacy_security.temporary_chat_default,
-            modelId: settings.ai_models.default_model,
-            mode: settings.ai_models.default_mode,
           })
         }
         onSelectConversation={selectConversation}
@@ -225,52 +206,44 @@ export default function App() {
         onToggleArchive={toggleArchiveConversation}
         onDeleteConversation={deleteConversation}
         onOpenDrawer={(drawer, section) => openDrawer(drawer, section)}
-        onToggleWorkspace={() => setWorkspaceOpen(!workspaceOpen)}
       />
 
-      {/* Main Conversation Column */}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         <TopNav
           sidebarOpen={sidebarOpen}
-          workspaceOpen={workspaceOpen}
           activeConversation={activeConversation}
+          draftProviderId={draftProviderId}
           draftModelId={draftModelId}
           draftTemporary={draftTemporary}
-          models={catalog.models}
+          providersStatus={providersStatus}
+          checkingProviders={checkingProviders}
           onExpandDesktopSidebar={() => setSidebarOpen(true)}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           onNewChat={() =>
             startNewChat({
               temporary: settings.privacy_security.temporary_chat_default,
-              modelId: settings.ai_models.default_model,
-              mode: settings.ai_models.default_mode,
             })
           }
-          onSelectModel={setConversationModel}
+          onSelectModel={handleModelSelection}
+          onRefreshProviders={() => void refreshProviders()}
           onToggleTemporary={toggleTemporaryDraft}
           onOpenDrawer={(drawer, section) => openDrawer(drawer, section)}
           onRenameConversation={renameConversation}
           onTogglePin={togglePinConversation}
           onToggleArchive={toggleArchiveConversation}
           onDeleteConversation={deleteConversation}
-          onToggleWorkspace={() => setWorkspaceOpen(!workspaceOpen)}
         />
 
-        {regenNotice && (
+        {chatError && (
           <div
-            role="status"
-            className="mx-auto mt-2 flex w-full max-w-[48rem] items-center justify-between gap-2 rounded-[var(--dia-radius-card)] border px-3.5 py-2 text-xs"
-            style={{
-              borderColor: 'var(--dia-accent-border)',
-              background: 'var(--dia-accent-soft)',
-              color: 'var(--dia-accent-text)',
-            }}
+            role="alert"
+            className="mx-auto mt-2 flex w-full max-w-[48rem] items-center justify-between gap-2 rounded-[var(--dia-radius-card)] border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200"
           >
-            <span>{regenNotice}</span>
+            <span>{chatError}</span>
             <button
               type="button"
-              onClick={() => setRegenNotice(null)}
-              className="cursor-pointer underline"
+              onClick={clearChatError}
+              className="cursor-pointer underline shrink-0"
             >
               Dismiss
             </button>
@@ -284,22 +257,35 @@ export default function App() {
             <MessageList
               conversation={activeConversation!}
               messages={activeMessages}
-              onEditBranch={editMessageBranch}
-              onSwitchBranch={switchBranch}
-              onRegenerate={() =>
-                setRegenNotice(
-                  'Live response regeneration attaches to AI provider adapters in Phase 03.',
-                )
+              showTokenBadges={settings.general.show_token_badges}
+              isGenerating={isGenerating}
+              onEditAndResend={(nodeId, newContent) =>
+                void editAndResend({
+                  userNodeId: nodeId,
+                  newContent,
+                  availableModels: providersStatus.models,
+                  temperature: settings.ai_models.temperature,
+                  timeoutSec: settings.ai_models.timeout_sec,
+                  onUsageRecorded: () => void refreshUsage(),
+                })
               }
+              onSwitchBranch={switchBranch}
+              onRegenerate={(nodeId) =>
+                void regenerateResponse({
+                  assistantNodeId: nodeId,
+                  availableModels: providersStatus.models,
+                  temperature: settings.ai_models.temperature,
+                  timeoutSec: settings.ai_models.timeout_sec,
+                  onUsageRecorded: () => void refreshUsage(),
+                })
+              }
+              onOpenAiSettings={() => openDrawer('settings', 'ai_models')}
             />
             <div className="shrink-0 px-4 pb-4 pt-1 sm:px-6">
               <div className="mx-auto w-full max-w-[48rem]">
                 {composerElement}
-                <p
-                  className="mt-2 text-center text-[11px]"
-                  style={{ color: 'var(--dia-text-dim)' }}
-                >
-                  bhaiAI v0.1.0 · Verify generated code and approvals before execution.
+                <p className="mt-2 text-center text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
+                  bhaiAI v0.1.0 · Cloud responses powered by Google Gemini.
                 </p>
               </div>
             </div>
@@ -307,26 +293,19 @@ export default function App() {
         )}
       </div>
 
-      {/* Collapsible On-Demand Developer Workspace */}
-      {workspaceOpen && (
-        <WorkspaceDrawer
-          widthPx={workspaceWidthPx}
-          activeProjectName={activeProject?.name ?? null}
-          onResizeWidth={setWorkspaceWidthPx}
-          onClose={() => setWorkspaceOpen(false)}
-        />
-      )}
-
-      {/* Feature Modals & Settings */}
       {activeDrawer === 'settings' && (
         <SettingsModal
           initialSection={settingsSection}
           settings={settings}
+          providersStatus={providersStatus}
+          usageStats={usageStats}
           backendOnline={backendOnline}
           syncError={syncError}
           onClose={closeDrawer}
           onUpdate={updateSettings}
           onReset={resetSettings}
+          onRefreshProviders={refreshProviders}
+          onResetUsage={resetUsage}
         />
       )}
 
@@ -336,14 +315,9 @@ export default function App() {
           conversations={conversations}
           activeConversation={activeConversation}
           activeMessages={activeMessages}
-          projects={projects}
-          activeProjectId={currentProjectId}
           onClose={closeDrawer}
           onSelectConversation={selectConversation}
           onUnarchiveConversation={toggleArchiveConversation}
-          onCreateProject={createProject}
-          onSelectProject={selectProject}
-          onDeleteProject={deleteProject}
         />
       )}
     </div>

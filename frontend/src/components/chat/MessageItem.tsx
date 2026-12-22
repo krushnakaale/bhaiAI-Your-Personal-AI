@@ -1,42 +1,42 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
-  FileText,
+  Loader2,
   Pencil,
   RotateCcw,
+  Settings,
   X,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
-import type { AttachmentItem, MessageNode } from '@/types/bhaiai';
+import type { MessageNode } from '@/types/bhaiai';
 
 interface MessageItemProps {
   node: MessageNode;
   branchInfo: { index: number; total: number } | null;
+  showTokenBadges: boolean;
+  isGenerating: boolean;
   onCopy: (content: string) => void;
-  onEditBranch: (nodeId: string, newContent: string) => void;
+  onEditAndResend: (nodeId: string, newContent: string) => void;
   onSwitchBranch: (nodeId: string, dir: -1 | 1) => void;
   onRegenerate: (nodeId: string) => void;
-  onPreviewAttachment: (attachment: AttachmentItem) => void;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  onOpenAiSettings: () => void;
 }
 
 export const MessageItem: React.FC<MessageItemProps> = ({
   node,
   branchInfo,
+  showTokenBadges,
+  isGenerating,
   onCopy,
-  onEditBranch,
+  onEditAndResend,
   onSwitchBranch,
   onRegenerate,
-  onPreviewAttachment,
+  onOpenAiSettings,
 }) => {
   const isUser = node.role === 'user';
   const [copied, setCopied] = useState(false);
@@ -50,57 +50,47 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   };
 
   const handleSaveEdit = () => {
-    if (!draft.trim()) return;
-    onEditBranch(node.id, draft);
+    if (!draft.trim() || isGenerating) return;
+    onEditAndResend(node.id, draft);
     setEditing(false);
   };
+
+  const branchNav = branchInfo && (
+    <div
+      className="mr-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
+      style={{
+        borderColor: 'var(--dia-border)',
+        color: 'var(--dia-text-muted)',
+        fontFamily: 'var(--font-mono)',
+      }}
+    >
+      <button
+        type="button"
+        aria-label="Previous branch"
+        disabled={branchInfo.index === 0 || isGenerating}
+        onClick={() => onSwitchBranch(node.id, -1)}
+        className="cursor-pointer disabled:opacity-35"
+      >
+        <ChevronLeft size={12} />
+      </button>
+      <span>
+        {branchInfo.index + 1}/{branchInfo.total}
+      </span>
+      <button
+        type="button"
+        aria-label="Next branch"
+        disabled={branchInfo.index >= branchInfo.total - 1 || isGenerating}
+        onClick={() => onSwitchBranch(node.id, 1)}
+        className="cursor-pointer disabled:opacity-35"
+      >
+        <ChevronRight size={12} />
+      </button>
+    </div>
+  );
 
   if (isUser) {
     return (
       <div className="group flex flex-col items-end gap-1.5" data-message-role="user">
-        {node.attachments && node.attachments.length > 0 && (
-          <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
-            {node.attachments.map((att) =>
-              att.kind === 'image' && att.previewUrl ? (
-                <button
-                  key={att.id}
-                  type="button"
-                  onClick={() => onPreviewAttachment(att)}
-                  className="overflow-hidden rounded-[var(--dia-radius-card)] border transition hover:opacity-90 cursor-pointer"
-                  style={{ borderColor: 'var(--dia-border)' }}
-                  title={`Preview ${att.name}`}
-                >
-                  <img
-                    src={att.previewUrl}
-                    alt={att.name}
-                    className="h-28 w-36 object-cover"
-                  />
-                </button>
-              ) : (
-                <button
-                  key={att.id}
-                  type="button"
-                  onClick={() => onPreviewAttachment(att)}
-                  className="flex items-center gap-2 rounded-[var(--dia-radius-card)] border px-3 py-2 text-left text-xs transition hover:opacity-90 cursor-pointer"
-                  style={{
-                    background: 'var(--dia-bg-surface)',
-                    borderColor: 'var(--dia-border)',
-                  }}
-                >
-                  <FileText size={14} style={{ color: 'var(--dia-accent)' }} />
-                  <span className="max-w-[180px] truncate font-medium">{att.name}</span>
-                  <span
-                    className="text-[10px]"
-                    style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
-                  >
-                    {formatBytes(att.size)}
-                  </span>
-                </button>
-              ),
-            )}
-          </div>
-        )}
-
         {editing ? (
           <div
             className="w-full max-w-[85%] rounded-[var(--dia-radius-composer)] border p-3"
@@ -135,10 +125,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <button
                 type="button"
                 onClick={handleSaveEdit}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] px-3 py-1.5 text-xs font-medium text-white"
+                disabled={isGenerating || !draft.trim()}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
                 style={{ background: 'var(--dia-gradient-cta)' }}
               >
-                Save & Branch
+                Save & Resend
               </button>
             </div>
           </div>
@@ -156,38 +147,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         )}
 
         <div className="flex items-center gap-1.5 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          {branchInfo && (
-            <div
-              className="mr-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
-              style={{
-                borderColor: 'var(--dia-border)',
-                color: 'var(--dia-text-muted)',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              <button
-                type="button"
-                aria-label="Previous branch"
-                disabled={branchInfo.index === 0}
-                onClick={() => onSwitchBranch(node.id, -1)}
-                className="cursor-pointer disabled:opacity-35"
-              >
-                <ChevronLeft size={12} />
-              </button>
-              <span>
-                {branchInfo.index + 1}/{branchInfo.total}
-              </span>
-              <button
-                type="button"
-                aria-label="Next branch"
-                disabled={branchInfo.index >= branchInfo.total - 1}
-                onClick={() => onSwitchBranch(node.id, 1)}
-                className="cursor-pointer disabled:opacity-35"
-              >
-                <ChevronRight size={12} />
-              </button>
-            </div>
-          )}
+          {branchNav}
 
           <button
             type="button"
@@ -207,9 +167,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 setDraft(node.content);
                 setEditing(true);
               }}
-              title="Edit and branch"
+              disabled={isGenerating}
+              title="Edit and resend"
               aria-label="Edit message"
-              className="cursor-pointer rounded-md p-1.5 transition hover:bg-white/5"
+              className="cursor-pointer rounded-md p-1.5 transition hover:bg-white/5 disabled:opacity-40"
               style={{ color: 'var(--dia-text-muted)' }}
             >
               <Pencil size={14} />
@@ -220,6 +181,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     );
   }
 
+  const isStreaming = node.status === 'streaming';
+  const isError = node.status === 'error';
+  const isCancelled = node.status === 'cancelled';
+
   return (
     <div className="group flex items-start gap-3.5" data-message-role="assistant">
       <div className="mt-0.5 shrink-0">
@@ -227,7 +192,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       </div>
 
       <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span
             className="text-xs font-semibold tracking-wide"
             style={{ fontFamily: 'var(--font-display)', color: 'var(--dia-text-primary)' }}
@@ -246,35 +211,116 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               {node.modelId}
             </span>
           )}
+          {showTokenBadges && node.usage && node.usage.total_tokens > 0 && (
+            <span
+              className="text-[10px]"
+              style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
+            >
+              {node.usage.total_tokens} tok
+            </span>
+          )}
+          {isCancelled && (
+            <span
+              className="rounded-full border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-300"
+              style={{ fontFamily: 'var(--font-mono)' }}
+            >
+              Stopped
+            </span>
+          )}
         </div>
 
-        <MarkdownRenderer content={node.content} />
-
-        <div className="flex items-center gap-1 pt-1 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          <button
-            type="button"
-            onClick={handleCopy}
-            title="Copy response"
-            aria-label="Copy response"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs transition hover:bg-white/5"
-            style={{ color: copied ? 'var(--dia-accent)' : 'var(--dia-text-muted)' }}
+        {node.noticeMessage && (
+          <div
+            className="rounded-[var(--dia-radius-control)] border border-amber-400/20 bg-amber-400/10 px-3 py-1.5 text-[11px] text-amber-200"
+            role="status"
           >
-            {copied ? <Check size={13} /> : <Copy size={13} />}
-            <span className="text-[11px]">{copied ? 'Copied' : 'Copy'}</span>
-          </button>
+            {node.noticeMessage}
+          </div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => onRegenerate(node.id)}
-            title="Regenerate response"
-            aria-label="Regenerate response"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs transition hover:bg-white/5"
+        {isStreaming && !node.content ? (
+          <div
+            className="flex items-center gap-2 py-1 text-xs"
             style={{ color: 'var(--dia-text-muted)' }}
           >
-            <RotateCcw size={13} />
-            <span className="text-[11px]">Regenerate</span>
-          </button>
-        </div>
+            <Loader2 size={14} className="animate-spin" style={{ color: 'var(--dia-accent)' }} />
+            <span>Generating response…</span>
+          </div>
+        ) : (
+          node.content && (
+            <div>
+              <MarkdownRenderer content={node.content} />
+              {isStreaming && (
+                <span
+                  className="ml-1 inline-block h-4 w-1.5 animate-pulse align-middle"
+                  style={{ background: 'var(--dia-accent)' }}
+                />
+              )}
+            </div>
+          )
+        )}
+
+        {isError && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--dia-radius-card)] border border-rose-500/25 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
+            role="alert"
+          >
+            <span className="flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0 text-rose-300" />
+              <span>{node.errorMessage || 'Failed to get response from AI provider.'}</span>
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenAiSettings}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-rose-300/30 px-2 py-1 text-[11px] hover:bg-rose-500/20"
+              >
+                <Settings size={11} /> AI Settings
+              </button>
+              <button
+                type="button"
+                onClick={() => onRegenerate(node.id)}
+                disabled={isGenerating}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-rose-300/30 bg-rose-500/20 px-2 py-1 text-[11px] font-medium hover:bg-rose-500/30 disabled:opacity-40"
+              >
+                <RotateCcw size={11} /> Retry
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isStreaming && (
+          <div className="flex items-center gap-1 pt-1 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            {branchNav}
+
+            {node.content && (
+              <button
+                type="button"
+                onClick={handleCopy}
+                title="Copy response"
+                aria-label="Copy response"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs transition hover:bg-white/5"
+                style={{ color: copied ? 'var(--dia-accent)' : 'var(--dia-text-muted)' }}
+              >
+                {copied ? <Check size={13} /> : <Copy size={13} />}
+                <span className="text-[11px]">{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onRegenerate(node.id)}
+              disabled={isGenerating}
+              title="Regenerate response"
+              aria-label="Regenerate response"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs transition hover:bg-white/5 disabled:opacity-40"
+              style={{ color: 'var(--dia-text-muted)' }}
+            >
+              <RotateCcw size={13} />
+              <span className="text-[11px]">Regenerate</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -11,6 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router
 from app.config import APP_NAME, APP_VERSION, get_data_dir, get_db_path
 from app.db import create_db_session_factory
+from app.security.credentials import CredentialStore
+from app.services.providers import ActiveStreamRegistry
 from app.services.settings_repo import SettingsRepository
 
 
@@ -22,6 +24,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         session_factory = create_db_session_factory(db_path)
         app_instance.state.data_dir = resolved_dir
         app_instance.state.settings_repo = SettingsRepository(session_factory)
+        app_instance.state.credentials = CredentialStore(resolved_dir)
+        app_instance.state.active_streams = ActiveStreamRegistry()
         yield
 
     app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)

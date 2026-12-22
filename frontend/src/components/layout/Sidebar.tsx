@@ -1,11 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Archive,
-  Bot,
   Check,
-  Code2,
-  FolderKanban,
-  Images,
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
@@ -26,9 +22,6 @@ interface SidebarProps {
   activeConversationId: string | null;
   sidebarOpen: boolean;
   mobileSidebarOpen: boolean;
-  workspaceOpen: boolean;
-  activeProjectName: string | null;
-  libraryCount: number;
   displayName: string;
   preferredRole: string;
   onCollapseDesktop: () => void;
@@ -40,7 +33,6 @@ interface SidebarProps {
   onToggleArchive: (id: string) => void;
   onDeleteConversation: (id: string) => void;
   onOpenDrawer: (drawer: ActiveDrawer, section?: SettingsSectionId) => void;
-  onToggleWorkspace: () => void;
 }
 
 function groupConversationsByTime(items: Conversation[]): Array<{
@@ -241,9 +233,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeConversationId,
   sidebarOpen,
   mobileSidebarOpen,
-  workspaceOpen,
-  activeProjectName,
-  libraryCount,
   displayName,
   preferredRole,
   onCollapseDesktop,
@@ -255,7 +244,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleArchive,
   onDeleteConversation,
   onOpenDrawer,
-  onToggleWorkspace,
 }) => {
   const visibleConversations = useMemo(
     () =>
@@ -328,7 +316,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
-      {/* Primary ChatGPT-Style Navigation */}
+      {/* Active Navigation (unimplemented placeholders hidden until respective priorities) */}
       <div className="space-y-0.5 px-2.5 py-1.5">
         <button
           type="button"
@@ -364,86 +352,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             Ctrl+K
           </kbd>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onOpenDrawer('library')}
-          className="flex w-full cursor-pointer items-center justify-between rounded-[var(--dia-radius-control)] px-2.5 py-2 text-[13px] transition hover:bg-white/8"
-          style={{ color: 'var(--dia-text-secondary)' }}
-        >
-          <span className="flex items-center gap-2.5">
-            <Images size={16} />
-            <span>Library</span>
-          </span>
-          {libraryCount > 0 && (
-            <span
-              className="rounded-full px-1.5 py-0.5 text-[10px]"
-              style={{
-                background: 'var(--dia-bg-surface)',
-                fontFamily: 'var(--font-mono)',
-                color: 'var(--dia-text-muted)',
-              }}
-            >
-              {libraryCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onOpenDrawer('projects')}
-          className="flex w-full cursor-pointer items-center justify-between rounded-[var(--dia-radius-control)] px-2.5 py-2 text-[13px] transition hover:bg-white/8"
-          style={{ color: 'var(--dia-text-secondary)' }}
-        >
-          <span className="flex min-w-0 items-center gap-2.5">
-            <FolderKanban size={16} />
-            <span className="truncate">Projects</span>
-          </span>
-          {activeProjectName && (
-            <span
-              className="max-w-[82px] truncate rounded-full px-2 py-0.5 text-[10px]"
-              style={{
-                background: 'var(--dia-accent-soft)',
-                color: 'var(--dia-accent-text)',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              {activeProjectName}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onOpenDrawer('agents')}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[var(--dia-radius-control)] px-2.5 py-2 text-[13px] transition hover:bg-white/8"
-          style={{ color: 'var(--dia-text-secondary)' }}
-        >
-          <Bot size={16} />
-          <span>AI Agents</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleWorkspace}
-          aria-pressed={workspaceOpen}
-          className="flex w-full cursor-pointer items-center justify-between rounded-[var(--dia-radius-control)] px-2.5 py-2 text-[13px] transition hover:bg-white/8"
-          style={{
-            background: workspaceOpen ? 'var(--dia-accent-soft)' : 'transparent',
-            color: workspaceOpen ? 'var(--dia-accent-text)' : 'var(--dia-text-secondary)',
-          }}
-        >
-          <span className="flex items-center gap-2.5">
-            <Code2 size={16} />
-            <span>Developer Workspace</span>
-          </span>
-          <span
-            className="text-[10px]"
-            style={{ fontFamily: 'var(--font-mono)' }}
-          >
-            {workspaceOpen ? 'ON' : ''}
-          </span>
         </button>
       </div>
 
@@ -505,7 +413,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="px-2.5 pt-3 text-xs leading-relaxed"
               style={{ color: 'var(--dia-text-dim)' }}
             >
-              Your recent conversations will appear here as you start chatting.
+              Your conversations will appear here as you start chatting.
             </p>
           )
         )}
@@ -558,7 +466,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop Collapsible Rail */}
       <aside
         aria-label="Conversation sidebar"
         className={`hidden md:block shrink-0 transition-all duration-200 overflow-hidden ${
@@ -568,7 +475,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {sidebarOpen && navContent}
       </aside>
 
-      {/* Mobile Overlay Drawer */}
       {mobileSidebarOpen && (
         <div
           className="fixed inset-0 z-50 flex md:hidden"
