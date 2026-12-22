@@ -15,6 +15,7 @@ backend/.pytest_cache/
 frontend/node_modules/
 frontend/dist/
 frontend/coverage/
+frontend/.vite/
 *.tsbuildinfo
 
 # OS / Editor
