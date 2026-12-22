@@ -1,0 +1,229 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+@import "./dia-tokens.css";
+
+@theme {
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background-color: var(--dia-bg-canvas);
+  color: var(--dia-text-primary);
+  overflow: hidden;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--dia-focus-ring);
+  outline-offset: 2px;
+}
+
+.dia-theme-transition {
+  transition:
+    background-color 0.28s var(--dia-ease-theme),
+    background-image 0.28s var(--dia-ease-theme),
+    border-color 0.22s ease,
+    box-shadow 0.3s ease;
+}
+
+.dia-grid-pattern {
+  background-image:
+    linear-gradient(var(--dia-grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--dia-grid-line) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.dia-glass-panel {
+  background: var(--dia-bg-panel);
+  border: 1px solid var(--dia-border);
+  backdrop-filter: blur(24px);
+  box-shadow: var(--dia-shadow-panel);
+}
+
+.dia-glass-modal {
+  background: var(--dia-bg-modal);
+  border: 1px solid var(--dia-border);
+  backdrop-filter: blur(28px);
+  box-shadow: var(--dia-shadow-modal);
+}
+
+.dia-glass-composer {
+  background: var(--dia-bg-composer);
+  border: 1px solid var(--dia-border);
+  backdrop-filter: blur(24px);
+  box-shadow: var(--dia-shadow-composer);
+}
+
+/* Markdown & Syntax Highlighting */
+.bhaiai-prose {
+  font-size: var(--bhaiai-font-size, 15px);
+  line-height: 1.65;
+  color: var(--dia-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.bhaiai-prose p {
+  margin: 0.6em 0;
+}
+
+.bhaiai-prose p:first-child {
+  margin-top: 0;
+}
+
+.bhaiai-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.bhaiai-prose ul,
+.bhaiai-prose ol {
+  margin: 0.6em 0;
+  padding-left: 1.4em;
+}
+
+.bhaiai-prose li {
+  margin: 0.25em 0;
+}
+
+.bhaiai-prose h1,
+.bhaiai-prose h2,
+.bhaiai-prose h3,
+.bhaiai-prose h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 1em 0 0.45em;
+}
+
+.bhaiai-prose a {
+  color: var(--dia-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.bhaiai-prose blockquote {
+  margin: 0.75em 0;
+  padding: 0.35em 0.9em;
+  border-left: 2px solid var(--dia-accent);
+  background: var(--dia-bg-surface);
+  border-radius: 0 8px 8px 0;
+  color: var(--dia-text-secondary);
+}
+
+.bhaiai-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9em 0;
+  font-size: 0.9em;
+  border: 1px solid var(--dia-border);
+  border-radius: 10px;
+  overflow: hidden;
+  display: block;
+  overflow-x: auto;
+}
+
+.bhaiai-prose th,
+.bhaiai-prose td {
+  padding: 0.55em 0.8em;
+  border-bottom: 1px solid var(--dia-border-subtle);
+  text-align: left;
+}
+
+.bhaiai-prose th {
+  background: var(--dia-bg-surface);
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dia-text-muted);
+}
+
+.bhaiai-prose code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  padding: 0.14em 0.42em;
+  border-radius: 6px;
+  background: var(--dia-bg-surface-hover);
+  border: 1px solid var(--dia-border-subtle);
+}
+
+/* Highlight.js adaptive tokens */
+.hljs {
+  background: transparent;
+  color: var(--dia-text-primary);
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-title.class_ {
+  color: var(--dia-accent);
+}
+.hljs-string,
+.hljs-attr {
+  color: #34d399;
+}
+.hljs-number,
+.hljs-literal {
+  color: #fbbf24;
+}
+.hljs-comment {
+  color: var(--dia-text-dim);
+  font-style: italic;
+}
+.hljs-function,
+.hljs-title.function_ {
+  color: #a5b4fc;
+}
+html[data-theme="light"] .hljs-string,
+html[data-theme="light"] .hljs-attr {
+  color: #047857;
+}
+html[data-theme="light"] .hljs-number,
+html[data-theme="light"] .hljs-literal {
+  color: #b45309;
+}
+html[data-theme="light"] .hljs-function,
+html[data-theme="light"] .hljs-title.function_ {
+  color: #4338ca;
+}
+
+html[data-animations="false"] *,
+html[data-animations="false"] *::before,
+html[data-animations="false"] *::after {
+  animation-duration: 0.001ms !important;
+  transition-duration: 0.001ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

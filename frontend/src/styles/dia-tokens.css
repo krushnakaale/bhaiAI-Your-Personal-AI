@@ -1,0 +1,189 @@
+/**
+ * DIA Visual Identity Tokens — extracted read-only from D:\Dia-source-1.5.2
+ * Preserves DIA Dark as primary along with all 7 DIA atmosphere presets,
+ * plus an accessible DIA Light adaptation sharing fonts, radii, and accents.
+ */
+
+:root {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Space Grotesk", "Inter", ui-sans-serif, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* DIA Radius Hierarchy */
+  --dia-radius-modal: 24px;
+  --dia-radius-panel: 18px;
+  --dia-radius-composer: 16px;
+  --dia-radius-card: 12px;
+  --dia-radius-control: 8px;
+  --dia-radius-pill: 9999px;
+
+  /* DIA Motion Curves */
+  --dia-ease-panel: cubic-bezier(0.22, 1, 0.36, 1);
+  --dia-ease-theme: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* DIA Focus & Active Highlights */
+  --dia-focus-ring: #fda4af;
+  --dia-active-coral: #ff778a;
+  --dia-active-coral-glow: #fb355eaa;
+
+  /* Default DIA Dark Palette */
+  --dia-bg-canvas: #020205;
+  --dia-bg-gate: #050509;
+  --dia-bg-sidebar: rgba(6, 12, 26, 0.94);
+  --dia-bg-panel: rgba(2, 2, 6, 0.95);
+  --dia-bg-modal: rgba(7, 8, 13, 0.96);
+  --dia-bg-composer: rgba(7, 19, 41, 0.9);
+  --dia-bg-surface: rgba(255, 255, 255, 0.03);
+  --dia-bg-surface-hover: rgba(255, 255, 255, 0.07);
+  --dia-bg-input: rgba(0, 0, 0, 0.35);
+  --dia-bg-tooltip: rgba(10, 16, 29, 0.92);
+  --dia-bg-user-bubble: rgba(255, 255, 255, 0.06);
+
+  --dia-border: rgba(255, 255, 255, 0.11);
+  --dia-border-subtle: rgba(255, 255, 255, 0.06);
+  --dia-border-strong: rgba(255, 255, 255, 0.18);
+
+  --dia-text-primary: #f8fafc;
+  --dia-text-secondary: #cbd5e1;
+  --dia-text-muted: #94a3b8;
+  --dia-text-dim: #64748b;
+
+  --dia-grid-line: rgba(255, 255, 255, 0.014);
+  --dia-shadow-panel: 0 14px 50px rgba(0, 0, 0, 0.45);
+  --dia-shadow-modal: 0 30px 80px rgba(0, 0, 0, 0.6);
+  --dia-shadow-composer: 0 16px 40px rgba(0, 0, 0, 0.45);
+  --dia-backdrop-dim: rgba(0, 0, 0, 0.6);
+
+  /* Default Atmosphere: charcoal (cyan + indigo holographic duo) */
+  --dia-accent: #22d3ee;
+  --dia-accent-strong: #06b6d4;
+  --dia-accent-secondary: #6366f1;
+  --dia-accent-text: #a5f3fc;
+  --dia-accent-soft: rgba(34, 211, 238, 0.12);
+  --dia-accent-border: rgba(34, 211, 238, 0.35);
+  --dia-glow-orb-1: rgba(88, 28, 135, 0.18);
+  --dia-glow-orb-2: rgba(22, 78, 99, 0.18);
+  --dia-glow-orb-3: rgba(55, 48, 163, 0.12);
+  --dia-gradient-cta: linear-gradient(135deg, #4f46e5, #06b6d4);
+  --dia-ambient-bg: linear-gradient(160deg, rgba(15, 23, 42, 0.45) 0%, rgba(2, 6, 23, 0.25) 55%, rgba(2, 2, 5, 1) 100%);
+}
+
+html[data-theme="light"] {
+  --dia-bg-canvas: #f4f7fb;
+  --dia-bg-gate: #eef2f9;
+  --dia-bg-sidebar: rgba(255, 255, 255, 0.88);
+  --dia-bg-panel: rgba(255, 255, 255, 0.94);
+  --dia-bg-modal: rgba(255, 255, 255, 0.97);
+  --dia-bg-composer: rgba(255, 255, 255, 0.94);
+  --dia-bg-surface: rgba(15, 23, 42, 0.035);
+  --dia-bg-surface-hover: rgba(15, 23, 42, 0.07);
+  --dia-bg-input: rgba(15, 23, 42, 0.045);
+  --dia-bg-tooltip: rgba(15, 23, 42, 0.94);
+  --dia-bg-user-bubble: rgba(15, 23, 42, 0.055);
+
+  --dia-border: rgba(15, 23, 42, 0.11);
+  --dia-border-subtle: rgba(15, 23, 42, 0.06);
+  --dia-border-strong: rgba(15, 23, 42, 0.18);
+
+  --dia-text-primary: #0f172a;
+  --dia-text-secondary: #334155;
+  --dia-text-muted: #475569;
+  --dia-text-dim: #64748b;
+
+  --dia-grid-line: rgba(15, 23, 42, 0.03);
+  --dia-shadow-panel: 0 14px 40px rgba(15, 23, 42, 0.08);
+  --dia-shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.14);
+  --dia-shadow-composer: 0 12px 32px rgba(15, 23, 42, 0.08);
+  --dia-backdrop-dim: rgba(15, 23, 42, 0.35);
+
+  --dia-accent: #0891b2;
+  --dia-accent-strong: #0e7490;
+  --dia-accent-secondary: #4f46e5;
+  --dia-accent-text: #0e7490;
+  --dia-accent-soft: rgba(8, 145, 178, 0.1);
+  --dia-accent-border: rgba(8, 145, 178, 0.35);
+  --dia-glow-orb-1: rgba(99, 102, 241, 0.1);
+  --dia-glow-orb-2: rgba(14, 165, 233, 0.11);
+  --dia-glow-orb-3: rgba(168, 85, 247, 0.07);
+  --dia-ambient-bg: linear-gradient(160deg, rgba(224, 242, 254, 0.45) 0%, rgba(238, 242, 255, 0.35) 55%, #f4f7fb 100%);
+}
+
+/* 7 DIA Atmosphere Palettes (matching App.tsx + MyraaCoreVisualizer.tsx) */
+html[data-atmosphere="celestial"] {
+  --dia-accent: #38bdf8;
+  --dia-accent-strong: #0284c7;
+  --dia-accent-secondary: #6366f1;
+  --dia-accent-text: #bae6fd;
+  --dia-accent-soft: rgba(14, 165, 233, 0.14);
+  --dia-accent-border: rgba(56, 189, 248, 0.38);
+  --dia-glow-orb-1: rgba(12, 74, 110, 0.25);
+  --dia-glow-orb-2: rgba(49, 46, 129, 0.2);
+  --dia-gradient-cta: linear-gradient(135deg, #0284c7, #4f46e5);
+}
+
+html[data-atmosphere="violet"] {
+  --dia-accent: #c084fc;
+  --dia-accent-strong: #9333ea;
+  --dia-accent-secondary: #d946ef;
+  --dia-accent-text: #e9d5ff;
+  --dia-accent-soft: rgba(168, 85, 247, 0.14);
+  --dia-accent-border: rgba(192, 132, 252, 0.38);
+  --dia-glow-orb-1: rgba(88, 28, 135, 0.28);
+  --dia-glow-orb-2: rgba(112, 26, 117, 0.2);
+  --dia-gradient-cta: linear-gradient(135deg, #9333ea, #c026d3);
+}
+
+html[data-atmosphere="crimson"] {
+  --dia-accent: #fb7185;
+  --dia-accent-strong: #e11d48;
+  --dia-accent-secondary: #ea580c;
+  --dia-accent-text: #fecdd3;
+  --dia-accent-soft: rgba(244, 63, 94, 0.14);
+  --dia-accent-border: rgba(251, 113, 133, 0.38);
+  --dia-glow-orb-1: rgba(136, 19, 55, 0.26);
+  --dia-glow-orb-2: rgba(124, 45, 18, 0.2);
+  --dia-gradient-cta: linear-gradient(135deg, #e11d48, #ea580c);
+}
+
+html[data-atmosphere="emerald"] {
+  --dia-accent: #34d399;
+  --dia-accent-strong: #059669;
+  --dia-accent-secondary: #0d9488;
+  --dia-accent-text: #a7f3d0;
+  --dia-accent-soft: rgba(16, 185, 129, 0.14);
+  --dia-accent-border: rgba(52, 211, 153, 0.38);
+  --dia-glow-orb-1: rgba(6, 78, 59, 0.26);
+  --dia-glow-orb-2: rgba(19, 78, 74, 0.22);
+  --dia-gradient-cta: linear-gradient(135deg, #059669, #0d9488);
+}
+
+html[data-atmosphere="gold"] {
+  --dia-accent: #fbbf24;
+  --dia-accent-strong: #d97706;
+  --dia-accent-secondary: #ca8a04;
+  --dia-accent-text: #fde68a;
+  --dia-accent-soft: rgba(245, 158, 11, 0.14);
+  --dia-accent-border: rgba(251, 191, 36, 0.38);
+  --dia-glow-orb-1: rgba(120, 53, 15, 0.24);
+  --dia-glow-orb-2: rgba(113, 63, 18, 0.18);
+  --dia-gradient-cta: linear-gradient(135deg, #d97706, #eab308);
+}
+
+html[data-atmosphere="rose"] {
+  --dia-accent: #f472b6;
+  --dia-accent-strong: #db2777;
+  --dia-accent-secondary: #f43f5e;
+  --dia-accent-text: #fbcfe8;
+  --dia-accent-soft: rgba(236, 72, 153, 0.14);
+  --dia-accent-border: rgba(244, 114, 182, 0.38);
+  --dia-glow-orb-1: rgba(131, 24, 67, 0.24);
+  --dia-glow-orb-2: rgba(136, 19, 55, 0.18);
+  --dia-gradient-cta: linear-gradient(135deg, #db2777, #f43f5e);
+}
+
+html[data-theme="light"][data-atmosphere="celestial"] { --dia-accent-text: #0369a1; }
+html[data-theme="light"][data-atmosphere="violet"] { --dia-accent-text: #7e22ce; }
+html[data-theme="light"][data-atmosphere="crimson"] { --dia-accent-text: #be123c; }
+html[data-theme="light"][data-atmosphere="emerald"] { --dia-accent-text: #047857; }
+html[data-theme="light"][data-atmosphere="gold"] { --dia-accent-text: #b45309; }
+html[data-theme="light"][data-atmosphere="rose"] { --dia-accent-text: #be185d; }

@@ -1,0 +1,43 @@
+"""FastAPI application factory for bhaiAI."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes import router
+from app.config import APP_NAME, APP_VERSION, get_data_dir, get_db_path
+from app.db import create_db_session_factory
+from app.services.settings_repo import SettingsRepository
+
+
+def create_app(data_dir: Path | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app_instance: FastAPI):
+        resolved_dir = data_dir or get_data_dir()
+        db_path = get_db_path(resolved_dir)
+        session_factory = create_db_session_factory(db_path)
+        app_instance.state.data_dir = resolved_dir
+        app_instance.state.settings_repo = SettingsRepository(session_factory)
+        yield
+
+    app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            "http://127.0.0.1:4173",
+            "http://localhost:4173",
+        ],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type"],
+    )
+
+    app.include_router(router)
+    return app
