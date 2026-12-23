@@ -2,7 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { MessageItem } from '@/components/chat/MessageItem';
 import { getBranchSiblingInfo } from '@/state/useAppStore';
-import type { Conversation, MessageNode } from '@/types/bhaiai';
+import type {
+  Conversation,
+  ImageAspectRatio,
+  ImageQuality,
+  ImageStylePreset,
+  MessageNode,
+} from '@/types/bhaiai';
 
 interface MessageListProps {
   conversation: Conversation;
@@ -12,6 +18,12 @@ interface MessageListProps {
   onEditAndResend: (nodeId: string, newContent: string) => void;
   onSwitchBranch: (nodeId: string, dir: -1 | 1) => void;
   onRegenerate: (nodeId: string) => void;
+  onTweakImagePrompt?: (opts: {
+    prompt: string;
+    style?: ImageStylePreset;
+    aspectRatio?: ImageAspectRatio;
+    quality?: ImageQuality;
+  }) => void;
   onOpenAiSettings: () => void;
 }
 
@@ -23,6 +35,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   onEditAndResend,
   onSwitchBranch,
   onRegenerate,
+  onTweakImagePrompt,
   onOpenAiSettings,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -75,6 +88,7 @@ export const MessageList: React.FC<MessageListProps> = ({
               onEditAndResend={onEditAndResend}
               onSwitchBranch={onSwitchBranch}
               onRegenerate={onRegenerate}
+              onTweakImagePrompt={onTweakImagePrompt}
               onOpenAiSettings={onOpenAiSettings}
             />
           ))}

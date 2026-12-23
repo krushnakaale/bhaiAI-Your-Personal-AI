@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config import APP_NAME, APP_VERSION, DEVELOPER, TAGLINE
 
 ThemeMode = Literal["dark", "light", "system"]
+VoiceLanguage = Literal["en-IN", "en-US", "hi-IN", "mr-IN"]
 DiaAtmosphere = Literal[
     "charcoal",
     "celestial",
@@ -23,6 +24,7 @@ class GeneralSettings(BaseModel):
     auto_generate_titles: bool = True
     send_with_enter: bool = True
     show_token_badges: bool = True
+    voice_language: VoiceLanguage = "en-IN"
 
 
 class AppearanceSettings(BaseModel):

@@ -1,10 +1,17 @@
 import type {
   BhaiAISettings,
+  ChatAttachment,
   DeepPartial,
   HealthResponse,
+  ImageAspectRatio,
+  ImageGenerateResponse,
+  ImageQuality,
+  ImageStylePreset,
+  PollinationsStatusResponse,
   ProviderId,
   ProvidersStatusResponse,
   TokenUsage,
+  ToneStyle,
   UsageStatsResponse,
   VerifyGeminiKeyResponse,
 } from '@/types/bhaiai';
@@ -41,7 +48,12 @@ export interface StreamChatParams {
   requestId: string;
   providerId: ProviderId;
   modelId: string;
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  messages: Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    attachment_ids?: string[];
+  }>;
+  responseStyle?: ToneStyle;
   temperature?: number;
   timeoutSec?: number;
 }
@@ -90,6 +102,93 @@ export const api = {
       method: 'DELETE',
     }),
 
+  getPollinationsStatus: () =>
+    requestJson<PollinationsStatusResponse>('/providers/pollinations/status', {
+      cache: 'no-store',
+    }),
+
+  verifyPollinationsKey: (apiKey: string, save = true) =>
+    requestJson<PollinationsStatusResponse>('/providers/pollinations/verify', {
+      method: 'POST',
+      body: JSON.stringify({ api_key: apiKey, save }),
+    }),
+
+  testSavedPollinations: () =>
+    requestJson<PollinationsStatusResponse>('/providers/pollinations/test', {
+      method: 'POST',
+    }),
+
+  deletePollinationsKey: () =>
+    requestJson<{ removed: boolean }>('/providers/pollinations/key', {
+      method: 'DELETE',
+    }),
+
+  uploadAttachment: async (file: Blob, filename?: string): Promise<ChatAttachment> => {
+    const resolvedName =
+      filename || (file instanceof File && file.name ? file.name : 'attachment');
+    const response = await fetch(
+      `${API_BASE}/uploads?filename=${encodeURIComponent(resolvedName)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+        },
+        body: file,
+      },
+    );
+    if (!response.ok) {
+      let message = `Upload failed (HTTP ${response.status})`;
+      try {
+        const raw = await response.text();
+        if (raw) {
+          const parsed = JSON.parse(raw) as { detail?: string };
+          message = parsed.detail || raw;
+        }
+      } catch {
+        /* keep fallback message */
+      }
+      throw new Error(message);
+    }
+    return (await response.json()) as ChatAttachment;
+  },
+
+  deleteAttachment: (attachmentId: string) =>
+    requestJson<{ deleted: boolean }>(`/uploads/${encodeURIComponent(attachmentId)}`, {
+      method: 'DELETE',
+    }),
+
+  generateImage: (
+    params: {
+      requestId?: string;
+      prompt: string;
+      modelId?: string;
+      imageModel?: string;
+      aspectRatio?: ImageAspectRatio;
+      style?: ImageStylePreset;
+      quality?: ImageQuality;
+      autoEnhance?: boolean;
+      negativePrompt?: string;
+      referenceAttachmentIds?: string[];
+    },
+    signal?: AbortSignal,
+  ) =>
+    requestJson<ImageGenerateResponse>('/images/generate', {
+      method: 'POST',
+      body: JSON.stringify({
+        request_id: params.requestId,
+        prompt: params.prompt,
+        model_id: params.modelId,
+        image_model: params.imageModel,
+        aspect_ratio: params.aspectRatio ?? '1:1',
+        style: params.style ?? 'realistic',
+        quality: params.quality ?? 'standard',
+        auto_enhance: params.autoEnhance ?? true,
+        negative_prompt: params.negativePrompt ?? '',
+        reference_attachment_ids: params.referenceAttachmentIds ?? [],
+      }),
+      signal,
+    }),
+
   cancelChat: (requestId: string) =>
     requestJson<{ request_id: string; cancelled: boolean }>(
       `/chat/cancel/${encodeURIComponent(requestId)}`,
@@ -109,6 +208,7 @@ export const api = {
         provider_id: params.providerId,
         model_id: params.modelId,
         messages: params.messages,
+        response_style: params.responseStyle,
         temperature: params.temperature,
         timeout_sec: params.timeoutSec ?? 60,
       }),

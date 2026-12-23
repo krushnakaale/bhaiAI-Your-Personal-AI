@@ -1,5 +1,29 @@
 export type ThemeMode = 'dark' | 'light' | 'system';
 
+export type VoiceLanguage = 'en-IN' | 'en-US' | 'hi-IN' | 'mr-IN';
+
+export type AttachmentKind = 'image' | 'pdf' | 'audio' | 'text';
+export type ImageAspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:2';
+export type ImageStylePreset =
+  | 'realistic'
+  | 'cinematic'
+  | 'portrait'
+  | 'art'
+  | '3d'
+  | 'logo';
+export type ImageQuality = 'standard' | 'hd';
+export type ComposerMode = 'chat' | 'image';
+export type ToneStyle = 'balanced' | 'concise' | 'technical' | 'mentor';
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mime_type: string;
+  size_bytes: number;
+  kind: AttachmentKind;
+  url: string;
+}
+
 export type DiaAtmosphere =
   | 'charcoal'
   | 'celestial'
@@ -25,6 +49,7 @@ export interface BhaiAISettings {
     auto_generate_titles: boolean;
     send_with_enter: boolean;
     show_token_badges: boolean;
+    voice_language: VoiceLanguage;
   };
   appearance: {
     theme_mode: ThemeMode;
@@ -48,7 +73,7 @@ export interface BhaiAISettings {
   personalization: {
     display_name: string;
     preferred_role: string;
-    tone_style: 'balanced' | 'concise' | 'technical' | 'mentor';
+    tone_style: ToneStyle;
     enable_personalization: boolean;
   };
   custom_instructions: {
@@ -129,6 +154,33 @@ export interface UsageStatsResponse {
   by_model: ModelUsageSummary[];
 }
 
+export interface PollinationsImageModelItem {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface PollinationsStatusResponse {
+  configured: boolean;
+  ok: boolean;
+  saved?: boolean;
+  message: string;
+  models: PollinationsImageModelItem[];
+}
+
+export interface ImageGenerateResponse {
+  ok: boolean;
+  provider_id: string;
+  model_id: string;
+  caption: string;
+  enhanced_prompt?: string | null;
+  style?: ImageStylePreset;
+  dimensions?: string | null;
+  notice?: string | null;
+  attachments: ChatAttachment[];
+  usage?: TokenUsage | null;
+}
+
 export interface HealthResponse {
   status: string;
   app: string;
@@ -157,10 +209,20 @@ export interface MessageNode {
   parentId: string | null;
   role: 'user' | 'assistant';
   content: string;
+  attachments?: ChatAttachment[];
   createdAt: string;
   providerId?: ProviderId;
   modelId?: string;
   status?: 'streaming' | 'complete' | 'error' | 'cancelled';
+  generationMode?: ComposerMode;
+  imagePrompt?: string;
+  imageAspectRatio?: ImageAspectRatio;
+  imageStyle?: ImageStylePreset;
+  imageQuality?: ImageQuality;
+  imageModel?: string;
+  imageEnhance?: boolean;
+  enhancedPrompt?: string;
+  imageDimensions?: string;
   errorMessage?: string;
   noticeMessage?: string;
   usage?: TokenUsage;

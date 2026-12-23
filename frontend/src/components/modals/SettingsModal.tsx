@@ -22,16 +22,19 @@ import type {
   BhaiAISettings,
   DeepPartial,
   DiaAtmosphere,
+  PollinationsStatusResponse,
   ProvidersStatusResponse,
   SettingsSectionId,
   ThemeMode,
   UsageStatsResponse,
+  VoiceLanguage,
 } from '@/types/bhaiai';
 
 interface SettingsModalProps {
   initialSection: SettingsSectionId;
   settings: BhaiAISettings;
   providersStatus: ProvidersStatusResponse;
+  pollinationsStatus?: PollinationsStatusResponse;
   usageStats: UsageStatsResponse | null;
   backendOnline: boolean;
   syncError: string | null;
@@ -39,6 +42,7 @@ interface SettingsModalProps {
   onUpdate: (patch: DeepPartial<BhaiAISettings>) => Promise<void>;
   onReset: () => Promise<void>;
   onRefreshProviders: () => Promise<ProvidersStatusResponse>;
+  onRefreshPollinations?: () => Promise<PollinationsStatusResponse>;
   onResetUsage: () => Promise<void>;
 }
 
@@ -176,6 +180,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialSection,
   settings,
   providersStatus,
+  pollinationsStatus,
   usageStats,
   backendOnline,
   syncError,
@@ -183,6 +188,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdate,
   onReset,
   onRefreshProviders,
+  onRefreshPollinations,
   onResetUsage,
 }) => {
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
@@ -192,6 +198,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [geminiFeedback, setGeminiFeedback] = useState<{ ok: boolean; text: string } | null>(
     null,
   );
+
+  const [pollKeyInput, setPollKeyInput] = useState('');
+  const [pollBusy, setPollBusy] = useState(false);
+  const [pollFeedback, setPollFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const geminiProvider = providersStatus.providers.find((p) => p.id === 'gemini');
   const plannedProviders = providersStatus.providers.filter((p) => p.status === 'planned');
@@ -250,6 +260,66 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
     } finally {
       setGeminiBusy(false);
+    }
+  };
+
+  const handleVerifyPollinations = async () => {
+    const key = pollKeyInput.trim();
+    if (!key || pollBusy) return;
+    setPollBusy(true);
+    setPollFeedback(null);
+    try {
+      const res = await api.verifyPollinationsKey(key, true);
+      setPollFeedback({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        setPollKeyInput('');
+        await onRefreshPollinations?.();
+      }
+    } catch (err) {
+      setPollFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to verify Pollinations API key.',
+      });
+    } finally {
+      setPollBusy(false);
+    }
+  };
+
+  const handleTestPollinations = async () => {
+    if (pollBusy) return;
+    setPollBusy(true);
+    setPollFeedback(null);
+    try {
+      const res = await api.testSavedPollinations();
+      setPollFeedback({ ok: res.ok, text: res.message });
+      await onRefreshPollinations?.();
+    } catch (err) {
+      setPollFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Pollinations test failed.',
+      });
+    } finally {
+      setPollBusy(false);
+    }
+  };
+
+  const handleRemovePollinations = async () => {
+    setPollBusy(true);
+    setPollFeedback(null);
+    try {
+      await api.deletePollinationsKey();
+      await onRefreshPollinations?.();
+      setPollFeedback({
+        ok: true,
+        text: 'Stored Pollinations key removed. Using free Classic mode.',
+      });
+    } catch (err) {
+      setPollFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Could not remove Pollinations key.',
+      });
+    } finally {
+      setPollBusy(false);
     }
   };
 
@@ -361,6 +431,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={settings.general.show_token_badges}
                     label="Show token badges"
                     onChange={(v) => void onUpdate({ general: { show_token_badges: v } })}
+                  />
+                </Row>
+                <Row
+                  label="Voice input language"
+                  description="Language used for browser speech-to-text search and chat dictation."
+                >
+                  <SelectControl
+                    label="Voice input language"
+                    value={settings.general.voice_language}
+                    options={[
+                      ['en-IN', 'English (India)'],
+                      ['en-US', 'English (US)'],
+                      ['hi-IN', 'हिन्दी (Hindi)'],
+                      ['mr-IN', 'मराठी (Marathi)'],
+                    ]}
+                    onChange={(v) =>
+                      void onUpdate({
+                        general: { voice_language: v as VoiceLanguage },
+                      })
+                    }
                   />
                 </Row>
                 <Row
@@ -590,6 +680,106 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </Group>
 
                 <Group
+                  title="AI Image Studio (Pollinations Key — Optional)"
+                  hint="Free Classic mode runs automatically; paste a free key from enter.pollinations.ai to unlock HD FLUX.2 Klein, Z-Image Turbo, and FLUX 1.1 Pro."
+                >
+                  <div className="space-y-3 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <Sparkles size={15} style={{ color: 'var(--dia-accent)' }} />
+                        <div>
+                          <div className="text-xs font-medium">Pollinations Studio Key</div>
+                          <div className="text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
+                            {pollinationsStatus?.message ||
+                              'Optional DPAPI-encrypted key for unlimited HD realistic image generation.'}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] uppercase ${
+                          pollinationsStatus?.ok
+                            ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
+                            : 'border-cyan-400/30 bg-cyan-400/10 text-cyan-300'
+                        }`}
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                      >
+                        {pollinationsStatus?.ok ? 'Studio HD' : 'Free Classic'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="password"
+                        value={pollKeyInput}
+                        onChange={(e) => setPollKeyInput(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && void handleVerifyPollinations()}
+                        placeholder={
+                          pollinationsStatus?.configured
+                            ? 'Paste a new Pollinations API key to replace stored key'
+                            : 'Optional: pk_... from enter.pollinations.ai'
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-label="Pollinations API key"
+                        className="min-w-0 flex-1 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs outline-none"
+                        style={{
+                          borderColor: 'var(--dia-border)',
+                          background: 'var(--dia-bg-input)',
+                          fontFamily: 'var(--font-mono)',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleVerifyPollinations()}
+                        disabled={pollBusy || !pollKeyInput.trim()}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40"
+                        style={{ background: 'var(--dia-gradient-cta)' }}
+                      >
+                        {pollBusy ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <CheckCircle2 size={13} />
+                        )}
+                        Verify & Save
+                      </button>
+
+                      {pollinationsStatus?.configured && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleTestPollinations()}
+                            disabled={pollBusy}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs"
+                            style={{ borderColor: 'var(--dia-border)' }}
+                          >
+                            <Wifi size={13} /> Test
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemovePollinations()}
+                            disabled={pollBusy}
+                            aria-label="Remove stored Pollinations API key"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-300"
+                          >
+                            <Trash2 size={13} /> Remove
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    {pollFeedback && (
+                      <p
+                        className={`text-[11px] ${
+                          pollFeedback.ok ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {pollFeedback.text}
+                      </p>
+                    )}
+                  </div>
+                </Group>
+
+                <Group
                   title="Model & Quota Policy"
                   hint="Protects against unintended paid-model charges and rate-limit interruptions."
                 >
@@ -763,10 +953,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     label="Response tone"
                     value={settings.personalization.tone_style}
                     options={[
-                      ['balanced', 'Balanced'],
-                      ['concise', 'Concise'],
-                      ['technical', 'Technical'],
-                      ['mentor', 'Mentor'],
+                      ['balanced', 'Clear & Structured (Balanced)'],
+                      ['concise', 'Direct & Crisp (Concise)'],
+                      ['mentor', 'Step-by-Step Guide'],
+                      ['technical', 'Technical Deep-Dive'],
                     ]}
                     onChange={(v) =>
                       void onUpdate({

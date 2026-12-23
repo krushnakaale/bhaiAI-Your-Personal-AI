@@ -3,9 +3,23 @@
 from __future__ import annotations
 
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 ProviderId = Literal["gemini"]
+AttachmentKind = Literal["image", "pdf", "audio", "text"]
+AspectRatio = Literal["1:1", "16:9", "9:16", "4:3", "3:2"]
+ImageStylePreset = Literal["realistic", "cinematic", "portrait", "art", "3d", "logo"]
+ImageQuality = Literal["standard", "hd"]
+ToneStyle = Literal["balanced", "concise", "technical", "mentor"]
+
+
+class AttachmentItem(BaseModel):
+    id: str
+    name: str
+    mime_type: str
+    size_bytes: int
+    kind: AttachmentKind
+    url: str
 
 
 class ProviderStatusItem(BaseModel):
@@ -50,7 +64,14 @@ class VerifyGeminiKeyResponse(BaseModel):
 
 class ChatMessageInput(BaseModel):
     role: Literal["user", "assistant", "system"]
-    content: str = Field(min_length=1, max_length=100_000)
+    content: str = Field(default="", max_length=100_000)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def _require_content_or_attachment(self) -> ChatMessageInput:
+        if not self.content.strip() and not self.attachment_ids:
+            raise ValueError("Message must include text or at least one attachment.")
+        return self
 
 
 class ChatStreamRequest(BaseModel):
@@ -58,6 +79,7 @@ class ChatStreamRequest(BaseModel):
     provider_id: ProviderId = "gemini"
     model_id: str = Field(min_length=1, max_length=200)
     messages: list[ChatMessageInput] = Field(min_length=1, max_length=200)
+    response_style: ToneStyle | None = None
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     timeout_sec: float | None = Field(default=None, ge=5.0, le=300.0)
 
@@ -78,3 +100,48 @@ class UsageStatsResponse(BaseModel):
     total_tokens: int
     monthly_limit: int
     by_model: list[ModelUsageSummary]
+
+
+class ImageGenerateRequest(BaseModel):
+    request_id: str | None = Field(default=None, max_length=64)
+    prompt: str = Field(min_length=1, max_length=4000)
+    model_id: str | None = Field(default=None, max_length=200)
+    image_model: str | None = Field(default=None, max_length=120)
+    aspect_ratio: AspectRatio = "1:1"
+    style: ImageStylePreset = "realistic"
+    quality: ImageQuality = "standard"
+    auto_enhance: bool = True
+    negative_prompt: str = Field(default="", max_length=600)
+    reference_attachment_ids: list[str] = Field(default_factory=list, max_length=4)
+
+
+class ImageGenerateResponse(BaseModel):
+    ok: bool
+    provider_id: str
+    model_id: str
+    caption: str
+    enhanced_prompt: str | None = None
+    style: ImageStylePreset = "realistic"
+    dimensions: str | None = None
+    notice: str | None = None
+    attachments: list[AttachmentItem] = Field(default_factory=list)
+    usage: dict[str, int] | None = None
+
+
+class VerifyPollinationsKeyRequest(BaseModel):
+    api_key: str = Field(min_length=6, max_length=512)
+    save: bool = True
+
+
+class PollinationsImageModelItem(BaseModel):
+    id: str
+    name: str
+    description: str = ""
+
+
+class PollinationsStatusResponse(BaseModel):
+    configured: bool
+    ok: bool
+    saved: bool = False
+    message: str
+    models: list[PollinationsImageModelItem] = Field(default_factory=list)

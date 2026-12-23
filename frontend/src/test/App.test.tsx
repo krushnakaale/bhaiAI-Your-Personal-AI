@@ -7,7 +7,7 @@ import {
   EMPTY_PROVIDERS_STATUS,
   useSettingsStore,
 } from '@/state/useSettingsStore';
-import { useAppStore } from '@/state/useAppStore';
+import { getActiveMessagePath, detectImageGenerationIntent, useAppStore } from '@/state/useAppStore';
 import type { ProvidersStatusResponse, UsageStatsResponse } from '@/types/bhaiai';
 
 const READY_GEMINI_STATUS: ProvidersStatusResponse = {
@@ -93,9 +93,30 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
           serverSettings = {
             ...serverSettings,
             ...patch,
+            general: { ...serverSettings.general, ...(patch.general ?? {}) },
+            personalization: {
+              ...serverSettings.personalization,
+              ...(patch.personalization ?? {}),
+            },
             appearance: { ...serverSettings.appearance, ...(patch.appearance ?? {}) },
           };
           return new Response(JSON.stringify(serverSettings), { status: 200 });
+        }
+        if (url.includes('/api/uploads') && init?.method === 'POST') {
+          const parsedUrl = new URL(url, 'http://127.0.0.1');
+          const filename = parsedUrl.searchParams.get('filename') || 'photo.png';
+          const isImage = /\.(png|jpe?g|webp|gif)$/i.test(filename);
+          return new Response(
+            JSON.stringify({
+              id: isImage ? 'att_img1234567890' : 'att_txt1234567890',
+              name: filename,
+              mime_type: isImage ? 'image/png' : 'text/plain',
+              size_bytes: 128,
+              kind: isImage ? 'image' : 'text',
+              url: `/api/uploads/${isImage ? 'att_img1234567890' : 'att_txt1234567890'}`,
+            }),
+            { status: 200 },
+          );
         }
         if (url.endsWith('/api/settings')) {
           return new Response(JSON.stringify(serverSettings), { status: 200 });
@@ -105,6 +126,37 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
         }
         if (url.endsWith('/api/usage')) {
           return new Response(JSON.stringify(EMPTY_USAGE), { status: 200 });
+        }
+        if (url.endsWith('/api/images/generate') && init?.method === 'POST') {
+          const req = JSON.parse(String(init.body ?? '{}')) as {
+            prompt?: string;
+            aspect_ratio?: string;
+            style?: string;
+            quality?: string;
+          };
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              provider_id: 'pollinations',
+              model_id: 'pollinations-flux',
+              caption: `Generated ${req.style ?? 'realistic'} image for: ${req.prompt ?? ''}`,
+              enhanced_prompt: `Photorealistic 85mm DSLR photo of ${req.prompt ?? ''}, natural lighting`,
+              style: req.style ?? 'realistic',
+              dimensions: req.quality === 'hd' ? '1024x1024' : '512x512',
+              notice: 'Generated via free Pollinations Cloud Image API.',
+              attachments: [
+                {
+                  id: 'att_gen9876543210',
+                  name: 'bhaiai-generated.jpg',
+                  mime_type: 'image/jpeg',
+                  size_bytes: 2048,
+                  kind: 'image',
+                  url: '/api/uploads/att_gen9876543210',
+                },
+              ],
+            }),
+            { status: 200 },
+          );
         }
         if (url.endsWith('/api/chat/stream')) {
           const body = JSON.parse(String(init?.body ?? '{}')) as {
@@ -203,6 +255,11 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     await userEvent.click(screen.getByRole('button', { name: /Configure Gemini Key/i }));
     expect(screen.getByLabelText('Gemini API key')).toBeInTheDocument();
     expect(screen.queryByLabelText(/Ollama/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close settings' }));
+
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Open Profile and Settings' }));
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
   });
 
   it('streams Gemini response, supports regenerate and edit-and-resend branching', async () => {
@@ -227,5 +284,116 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
 
     expect(await screen.findAllByText('Explain async FastAPI')).toHaveLength(2);
     expect(screen.getByRole('button', { name: /Copy response/i })).toBeInTheDocument();
+  });
+
+  it('supports image/file uploads and live voice search dictation', async () => {
+    class MockSpeechRecognition {
+      continuous = false;
+      interimResults = false;
+      lang = 'en-IN';
+      onresult: ((ev: unknown) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        this.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: 'Analyze this screenshot' } },
+          },
+        });
+      }
+      stop() {
+        this.onend?.();
+      }
+      abort() {
+        this.onend?.();
+      }
+    }
+
+    Object.defineProperty(window, 'SpeechRecognition', {
+      value: MockSpeechRecognition,
+      configurable: true,
+      writable: true,
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Open + attach menu and upload an image
+    await user.click(screen.getByRole('button', { name: 'Add photos and files' }));
+    expect(screen.getByText('Add photos & images')).toBeInTheDocument();
+    expect(screen.getByText('Upload files & documents')).toBeInTheDocument();
+
+    const imageInput = screen.getByLabelText('Upload images') as HTMLInputElement;
+    const pngFile = new File(['png-bytes'], 'ui-shot.png', { type: 'image/png' });
+    await user.upload(imageInput, pngFile);
+    expect(await screen.findByText('ui-shot.png')).toBeInTheDocument();
+
+    // Speak prompt via Voice Input button
+    await user.click(screen.getByRole('button', { name: 'Voice input & search' }));
+    const composerInput = screen.getByLabelText('Message bhaiAI') as HTMLTextAreaElement;
+    expect(composerInput.value).toBe('Analyze this screenshot');
+
+    // Submit message with both image attachment and voice transcript
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByText(/Gemini reply to/i)).toBeInTheDocument();
+    expect(screen.getAllByText('Analyze this screenshot').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByAltText('ui-shot.png')).toBeInTheDocument();
+
+    delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition;
+  });
+
+  it('generates images from Create image mode and detects natural image prompts accurately', async () => {
+    expect(detectImageGenerationIntent('Generate an image of a cyan sunset')).toBe(true);
+    expect(detectImageGenerationIntent('draw a neon lion')).toBe(true);
+    expect(detectImageGenerationIntent('mala sunset chi photo banvun de')).toBe(true);
+    expect(detectImageGenerationIntent('How to write React image upload code')).toBe(false);
+    expect(detectImageGenerationIntent('Create a React upload component')).toBe(false);
+    expect(detectImageGenerationIntent('What is in this image', true)).toBe(false);
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Add photos and files' }));
+    await user.click(screen.getByRole('menuitem', { name: /Create image/i }));
+    expect(screen.getByLabelText('Image aspect ratio')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Image style preset'), 'portrait');
+    await user.selectOptions(screen.getByLabelText('Image resolution quality'), 'hd');
+
+    const input = screen.getByLabelText('Message bhaiAI');
+    await user.type(input, 'Neon futuristic Mumbai skyline');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+    expect(
+      await screen.findByText(/Generated portrait image for: Neon futuristic Mumbai skyline/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/portrait · 1024x1024/i)).toBeInTheDocument();
+    expect(screen.getByAltText('bhaiai-generated.jpg')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Download/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Prompt' }));
+    expect(screen.getByText(/Photorealistic 85mm DSLR photo of Neon futuristic Mumbai skyline/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Regenerate response' }));
+    expect(await screen.findByText('2/2')).toBeInTheDocument();
+    expect(getActiveMessagePath(useAppStore.getState().conversations[0]).length).toBe(2);
+
+    await user.click(screen.getByRole('button', { name: 'Tweak' }));
+    expect((screen.getByLabelText('Message bhaiAI') as HTMLTextAreaElement).value).toBe(
+      'Neon futuristic Mumbai skyline',
+    );
+  });
+
+  it('switches Answer clarity style in the composer and forwards it cleanly', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Answer clarity style' }));
+    await user.click(screen.getByRole('menuitem', { name: /Direct & Crisp/i }));
+    expect(screen.getByRole('button', { name: 'Answer clarity style' })).toHaveTextContent(
+      'Direct',
+    );
+    expect(useSettingsStore.getState().settings.personalization.tone_style).toBe('concise');
   });
 });

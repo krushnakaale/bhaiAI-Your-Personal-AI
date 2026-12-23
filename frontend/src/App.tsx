@@ -13,12 +13,14 @@ export default function App() {
   const {
     settings,
     providersStatus,
+    pollinationsStatus,
     usageStats,
     checkingProviders,
     backendOnline,
     syncError,
     hydrate,
     refreshProviders,
+    refreshPollinations,
     refreshUsage,
     resetUsage,
     updateSettings,
@@ -37,11 +39,13 @@ export default function App() {
     settingsSection,
     isGenerating,
     chatError,
+    composerDraftSeed,
     setSidebarOpen,
     setMobileSidebarOpen,
     openDrawer,
     closeDrawer,
     clearChatError,
+    prefillComposer,
     syncSelectionWithAvailableModels,
     startNewChat,
     selectConversation,
@@ -136,15 +140,33 @@ export default function App() {
       providerId={currentProviderId}
       modelId={currentModelId}
       models={providersStatus.models}
+      pollinationsStatus={pollinationsStatus}
       hasReadyProvider={providersStatus.has_ready_provider}
       checkingProviders={checkingProviders}
       sendWithEnter={settings.general.send_with_enter}
+      voiceLanguage={settings.general.voice_language}
+      responseStyle={settings.personalization.tone_style}
       isGenerating={isGenerating}
+      composerDraftSeed={composerDraftSeed}
       onChangeModel={handleModelSelection}
+      onChangeVoiceLanguage={(lang) =>
+        void updateSettings({ general: { voice_language: lang } })
+      }
+      onChangeResponseStyle={(tone) =>
+        void updateSettings({ personalization: { tone_style: tone } })
+      }
       onOpenAiSettings={() => openDrawer('settings', 'ai_models')}
-      onSubmit={(content) =>
+      onSubmit={(content, attachments, options) =>
         void sendMessage({
           content,
+          attachments,
+          mode: options.mode,
+          aspectRatio: options.aspectRatio,
+          imageStyle: options.imageStyle,
+          imageQuality: options.imageQuality,
+          imageModel: options.imageModel,
+          autoEnhance: options.autoEnhance,
+          responseStyle: settings.personalization.tone_style,
           availableModels: providersStatus.models,
           autoTitle: settings.general.auto_generate_titles,
           temperature: settings.ai_models.temperature,
@@ -263,6 +285,7 @@ export default function App() {
                 void editAndResend({
                   userNodeId: nodeId,
                   newContent,
+                  responseStyle: settings.personalization.tone_style,
                   availableModels: providersStatus.models,
                   temperature: settings.ai_models.temperature,
                   timeoutSec: settings.ai_models.timeout_sec,
@@ -273,10 +296,20 @@ export default function App() {
               onRegenerate={(nodeId) =>
                 void regenerateResponse({
                   assistantNodeId: nodeId,
+                  responseStyle: settings.personalization.tone_style,
                   availableModels: providersStatus.models,
                   temperature: settings.ai_models.temperature,
                   timeoutSec: settings.ai_models.timeout_sec,
                   onUsageRecorded: () => void refreshUsage(),
+                })
+              }
+              onTweakImagePrompt={({ prompt, style, aspectRatio, quality }) =>
+                prefillComposer({
+                  text: prompt,
+                  mode: 'image',
+                  style,
+                  aspectRatio,
+                  quality,
                 })
               }
               onOpenAiSettings={() => openDrawer('settings', 'ai_models')}
@@ -298,6 +331,7 @@ export default function App() {
           initialSection={settingsSection}
           settings={settings}
           providersStatus={providersStatus}
+          pollinationsStatus={pollinationsStatus}
           usageStats={usageStats}
           backendOnline={backendOnline}
           syncError={syncError}
@@ -305,6 +339,7 @@ export default function App() {
           onUpdate={updateSettings}
           onReset={resetSettings}
           onRefreshProviders={refreshProviders}
+          onRefreshPollinations={refreshPollinations}
           onResetUsage={resetUsage}
         />
       )}
@@ -315,6 +350,7 @@ export default function App() {
           conversations={conversations}
           activeConversation={activeConversation}
           activeMessages={activeMessages}
+          voiceLanguage={settings.general.voice_language}
           onClose={closeDrawer}
           onSelectConversation={selectConversation}
           onUnarchiveConversation={toggleArchiveConversation}

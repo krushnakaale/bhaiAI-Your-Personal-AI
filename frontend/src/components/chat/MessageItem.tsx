@@ -5,15 +5,32 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
+  FileAudio,
+  FileCode2,
+  FileText,
   Loader2,
   Pencil,
   RotateCcw,
   Settings,
+  Wand2,
   X,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
-import type { MessageNode } from '@/types/bhaiai';
+import type {
+  ChatAttachment,
+  ImageAspectRatio,
+  ImageQuality,
+  ImageStylePreset,
+  MessageNode,
+} from '@/types/bhaiai';
+
+function formatAttachmentBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface MessageItemProps {
   node: MessageNode;
@@ -24,6 +41,12 @@ interface MessageItemProps {
   onEditAndResend: (nodeId: string, newContent: string) => void;
   onSwitchBranch: (nodeId: string, dir: -1 | 1) => void;
   onRegenerate: (nodeId: string) => void;
+  onTweakImagePrompt?: (opts: {
+    prompt: string;
+    style?: ImageStylePreset;
+    aspectRatio?: ImageAspectRatio;
+    quality?: ImageQuality;
+  }) => void;
   onOpenAiSettings: () => void;
 }
 
@@ -36,12 +59,16 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onEditAndResend,
   onSwitchBranch,
   onRegenerate,
+  onTweakImagePrompt,
   onOpenAiSettings,
 }) => {
   const isUser = node.role === 'user';
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(node.content);
+  const [previewImage, setPreviewImage] = useState<ChatAttachment | null>(null);
+  const [showEnhancedPrompt, setShowEnhancedPrompt] = useState(false);
+  const hasAttachments = (node.attachments?.length ?? 0) > 0;
 
   const handleCopy = () => {
     onCopy(node.content);
@@ -50,10 +77,53 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   };
 
   const handleSaveEdit = () => {
-    if (!draft.trim() || isGenerating) return;
+    if ((!draft.trim() && !hasAttachments) || isGenerating) return;
     onEditAndResend(node.id, draft);
     setEditing(false);
   };
+
+  const lightboxModal = previewImage && (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={previewImage.name}
+      onClick={() => setPreviewImage(null)}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+      style={{ background: 'var(--dia-backdrop-dim)' }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="dia-glass-modal max-h-[90vh] max-w-4xl overflow-hidden rounded-[var(--dia-radius-modal)] p-3"
+      >
+        <div className="mb-2 flex items-center justify-between gap-4 px-1">
+          <span className="truncate text-xs font-medium">{previewImage.name}</span>
+          <div className="flex items-center gap-2">
+            <a
+              href={previewImage.url}
+              download={previewImage.name}
+              className="inline-flex items-center gap-1 rounded-[var(--dia-radius-control)] border px-2.5 py-1 text-xs"
+              style={{ borderColor: 'var(--dia-border)' }}
+            >
+              <Download size={12} /> Download
+            </a>
+            <button
+              type="button"
+              onClick={() => setPreviewImage(null)}
+              aria-label="Close image preview"
+              className="cursor-pointer rounded p-1 hover:bg-white/10"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+        <img
+          src={previewImage.url}
+          alt={previewImage.name}
+          className="max-h-[78vh] w-auto rounded-lg object-contain"
+        />
+      </div>
+    </div>
+  );
 
   const branchNav = branchInfo && (
     <div
@@ -125,7 +195,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <button
                 type="button"
                 onClick={handleSaveEdit}
-                disabled={isGenerating || !draft.trim()}
+                disabled={isGenerating || (!draft.trim() && !hasAttachments)}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
                 style={{ background: 'var(--dia-gradient-cta)' }}
               >
@@ -135,16 +205,80 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         ) : (
           <div
-            className="max-w-[82%] rounded-[18px] border px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap"
+            className="max-w-[82%] space-y-2 rounded-[18px] border px-4 py-2.5 text-[15px] leading-relaxed"
             style={{
               background: 'var(--dia-bg-user-bubble)',
               borderColor: 'var(--dia-border-subtle)',
               color: 'var(--dia-text-primary)',
             }}
           >
-            {node.content}
+            {node.attachments && node.attachments.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {node.attachments.map((att) =>
+                  att.kind === 'image' ? (
+                    <button
+                      key={att.id}
+                      type="button"
+                      onClick={() => setPreviewImage(att)}
+                      className="group/img relative cursor-pointer overflow-hidden rounded-xl border transition hover:brightness-110"
+                      style={{ borderColor: 'var(--dia-border)' }}
+                      title={`Preview ${att.name}`}
+                    >
+                      <img
+                        src={att.url}
+                        alt={att.name}
+                        className="max-h-52 max-w-[240px] object-cover"
+                      />
+                    </button>
+                  ) : att.kind === 'audio' ? (
+                    <div
+                      key={att.id}
+                      className="flex items-center gap-2 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs"
+                      style={{
+                        borderColor: 'var(--dia-border)',
+                        background: 'var(--dia-bg-surface)',
+                      }}
+                    >
+                      <FileAudio size={14} style={{ color: 'var(--dia-accent)' }} />
+                      <span className="max-w-[140px] truncate">{att.name}</span>
+                      <audio controls preload="metadata" src={att.url} className="h-7 max-w-[180px]" />
+                    </div>
+                  ) : (
+                    <a
+                      key={att.id}
+                      href={att.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      download={att.name}
+                      className="inline-flex items-center gap-2 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs transition hover:bg-white/10"
+                      style={{
+                        borderColor: 'var(--dia-border)',
+                        background: 'var(--dia-bg-surface)',
+                        color: 'var(--dia-text-primary)',
+                      }}
+                    >
+                      {att.kind === 'pdf' ? (
+                        <FileText size={14} style={{ color: 'var(--dia-accent)' }} />
+                      ) : (
+                        <FileCode2 size={14} style={{ color: 'var(--dia-accent)' }} />
+                      )}
+                      <span className="max-w-[160px] truncate">{att.name}</span>
+                      <span
+                        className="text-[10px]"
+                        style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
+                      >
+                        {formatAttachmentBytes(att.size_bytes)}
+                      </span>
+                    </a>
+                  ),
+                )}
+              </div>
+            )}
+            {node.content && <div className="whitespace-pre-wrap">{node.content}</div>}
           </div>
         )}
+
+        {lightboxModal}
 
         <div className="flex items-center gap-1.5 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           {branchNav}
@@ -238,27 +372,150 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         )}
 
-        {isStreaming && !node.content ? (
-          <div
-            className="flex items-center gap-2 py-1 text-xs"
-            style={{ color: 'var(--dia-text-muted)' }}
-          >
-            <Loader2 size={14} className="animate-spin" style={{ color: 'var(--dia-accent)' }} />
-            <span>Generating response…</span>
-          </div>
-        ) : (
-          node.content && (
-            <div>
-              <MarkdownRenderer content={node.content} />
-              {isStreaming && (
-                <span
-                  className="ml-1 inline-block h-4 w-1.5 animate-pulse align-middle"
-                  style={{ background: 'var(--dia-accent)' }}
-                />
-              )}
+        {isStreaming && !node.content && !(node.attachments?.length ?? 0) ? (
+          node.generationMode === 'image' ? (
+            <div
+              className="flex h-52 w-64 flex-col items-center justify-center gap-2 rounded-2xl border"
+              style={{
+                borderColor: 'var(--dia-border)',
+                background: 'var(--dia-bg-surface)',
+                color: 'var(--dia-text-muted)',
+              }}
+            >
+              <Loader2 size={20} className="animate-spin" style={{ color: 'var(--dia-accent)' }} />
+              <span className="text-xs">Creating image…</span>
+            </div>
+          ) : (
+            <div
+              className="flex items-center gap-2 py-1 text-xs"
+              style={{ color: 'var(--dia-text-muted)' }}
+            >
+              <Loader2 size={14} className="animate-spin" style={{ color: 'var(--dia-accent)' }} />
+              <span>Connecting to Gemini…</span>
             </div>
           )
+        ) : (
+          <div className="space-y-2.5">
+            {node.attachments && node.attachments.length > 0 && (
+              <div className="flex flex-wrap gap-3">
+                {node.attachments.map((att) =>
+                  att.kind === 'image' ? (
+                    <div
+                      key={att.id}
+                      className="overflow-hidden rounded-2xl border"
+                      style={{
+                        borderColor: 'var(--dia-border)',
+                        background: 'var(--dia-bg-surface)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPreviewImage(att)}
+                        className="block cursor-pointer transition hover:brightness-105"
+                        title={`Preview ${att.name}`}
+                      >
+                        <img
+                          src={att.url}
+                          alt={att.name}
+                          className="max-h-[380px] max-w-full object-contain"
+                        />
+                      </button>
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-3 border-t px-3 py-1.5 text-[11px]"
+                        style={{ borderColor: 'var(--dia-border-subtle)' }}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="truncate max-w-[180px]"
+                            style={{ color: 'var(--dia-text-muted)' }}
+                          >
+                            {att.name}
+                          </span>
+                          {(node.imageStyle || node.imageDimensions) && (
+                            <span
+                              className="rounded-full border px-2 py-0.5 text-[10px] capitalize"
+                              style={{
+                                fontFamily: 'var(--font-mono)',
+                                borderColor: 'var(--dia-border-subtle)',
+                                color: 'var(--dia-text-dim)',
+                              }}
+                            >
+                              {[node.imageStyle, node.imageDimensions].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {node.enhancedPrompt && (
+                            <button
+                              type="button"
+                              onClick={() => setShowEnhancedPrompt((s) => !s)}
+                              className="cursor-pointer text-[11px] hover:underline"
+                              style={{ color: 'var(--dia-text-muted)' }}
+                            >
+                              {showEnhancedPrompt ? 'Hide prompt' : 'Prompt'}
+                            </button>
+                          )}
+                          {onTweakImagePrompt && node.imagePrompt && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onTweakImagePrompt({
+                                  prompt: node.imagePrompt || '',
+                                  style: node.imageStyle,
+                                  aspectRatio: node.imageAspectRatio,
+                                  quality: node.imageQuality,
+                                })
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 hover:underline"
+                              style={{ color: 'var(--dia-accent-text)' }}
+                            >
+                              <Wand2 size={11} /> Tweak
+                            </button>
+                          )}
+                          <a
+                            href={att.url}
+                            download={att.name}
+                            className="inline-flex items-center gap-1 hover:underline"
+                            style={{ color: 'var(--dia-accent-text)' }}
+                          >
+                            <Download size={12} /> Download
+                          </a>
+                        </div>
+                      </div>
+                      {showEnhancedPrompt && node.enhancedPrompt && (
+                        <div
+                          className="border-t px-3 py-2 text-[11px] leading-relaxed"
+                          style={{
+                            borderColor: 'var(--dia-border-subtle)',
+                            color: 'var(--dia-text-secondary)',
+                          }}
+                        >
+                          <span className="font-semibold" style={{ color: 'var(--dia-text-muted)' }}>
+                            Director prompt:{' '}
+                          </span>
+                          {node.enhancedPrompt}
+                        </div>
+                      )}
+                    </div>
+                  ) : null,
+                )}
+              </div>
+            )}
+            {node.content && (
+              <div>
+                <MarkdownRenderer content={node.content} />
+                {isStreaming && (
+                  <span
+                    className="ml-1 inline-block h-4 w-1.5 animate-pulse align-middle"
+                    style={{ background: 'var(--dia-accent)' }}
+                  />
+                )}
+              </div>
+            )}
+          </div>
         )}
+
+        {lightboxModal}
 
         {isError && (
           <div

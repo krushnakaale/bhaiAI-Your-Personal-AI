@@ -5,18 +5,22 @@ import {
   Copy,
   Download,
   Info,
+  Mic,
+  MicOff,
   Search,
   Share2,
   X,
 } from 'lucide-react';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
 import type { ActiveDrawer } from '@/state/useAppStore';
-import type { Conversation, MessageNode } from '@/types/bhaiai';
+import type { Conversation, MessageNode, VoiceLanguage } from '@/types/bhaiai';
 
 interface FeatureDrawersProps {
   drawer: Exclude<ActiveDrawer, null | 'settings'>;
   conversations: Conversation[];
   activeConversation: Conversation | null;
   activeMessages: MessageNode[];
+  voiceLanguage?: VoiceLanguage;
   onClose: () => void;
   onSelectConversation: (id: string) => void;
   onUnarchiveConversation: (id: string) => void;
@@ -87,6 +91,7 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
   conversations,
   activeConversation,
   activeMessages,
+  voiceLanguage = 'en-IN',
   onClose,
   onSelectConversation,
   onUnarchiveConversation,
@@ -95,6 +100,11 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
   const [showArchived, setShowArchived] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
 
+  const searchVoice = useVoiceInput({
+    language: voiceLanguage,
+    onTranscriptChange: (next) => setQuery(next),
+  });
+
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
     return conversations
@@ -102,7 +112,11 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
       .filter((c) => {
         if (!q) return true;
         if (c.title.toLowerCase().includes(q)) return true;
-        return Object.values(c.nodes).some((n) => n.content.toLowerCase().includes(q));
+        return Object.values(c.nodes).some(
+          (n) =>
+            n.content.toLowerCase().includes(q) ||
+            Boolean(n.attachments?.some((att) => att.name.toLowerCase().includes(q))),
+        );
       })
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   }, [conversations, query, showArchived]);
@@ -120,7 +134,7 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search conversations…"
+              placeholder="Search conversations or attached files…"
               autoFocus
               aria-label="Search conversations"
               className="min-w-0 flex-1 rounded-[var(--dia-radius-card)] border px-3.5 py-2.5 text-sm outline-none"
@@ -129,6 +143,31 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
                 background: 'var(--dia-bg-input)',
               }}
             />
+            {searchVoice.speechSupported && (
+              <button
+                type="button"
+                onClick={() => searchVoice.toggleListening(query)}
+                aria-label={searchVoice.isListening ? 'Stop voice search' : 'Voice search chats'}
+                aria-pressed={searchVoice.isListening}
+                title={searchVoice.isListening ? 'Stop voice search' : 'Speak to search chats'}
+                className={`cursor-pointer rounded-[var(--dia-radius-card)] border p-2.5 transition ${
+                  searchVoice.isListening
+                    ? 'border-rose-400/50 bg-rose-500/20 text-rose-300'
+                    : 'hover:bg-white/10'
+                }`}
+                style={
+                  searchVoice.isListening
+                    ? undefined
+                    : {
+                        borderColor: 'var(--dia-border)',
+                        background: 'var(--dia-bg-surface)',
+                        color: 'var(--dia-text-secondary)',
+                      }
+                }
+              >
+                {searchVoice.isListening ? <MicOff size={16} /> : <Mic size={16} />}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowArchived((s) => !s)}
@@ -142,6 +181,10 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
               {showArchived ? 'Showing Archived' : 'Active Chats'}
             </button>
           </div>
+
+          {searchVoice.error && (
+            <p className="text-xs text-rose-300">{searchVoice.error}</p>
+          )}
 
           {searchResults.length === 0 ? (
             <p className="py-8 text-center text-sm" style={{ color: 'var(--dia-text-muted)' }}>

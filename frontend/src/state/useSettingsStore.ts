@@ -4,6 +4,7 @@ import type {
   BhaiAISettings,
   DeepPartial,
   DiaAtmosphere,
+  PollinationsStatusResponse,
   ProvidersStatusResponse,
   ThemeMode,
   UsageStatsResponse,
@@ -14,6 +15,7 @@ export const DEFAULT_SETTINGS: BhaiAISettings = {
     auto_generate_titles: true,
     send_with_enter: true,
     show_token_badges: true,
+    voice_language: 'en-IN',
   },
   appearance: {
     theme_mode: 'dark',
@@ -64,6 +66,15 @@ export const EMPTY_PROVIDERS_STATUS: ProvidersStatusResponse = {
   has_ready_provider: false,
 };
 
+export const EMPTY_POLLINATIONS_STATUS: PollinationsStatusResponse = {
+  configured: false,
+  ok: false,
+  saved: false,
+  message:
+    'No Pollinations key configured. Free Classic mode works automatically; add a free key from enter.pollinations.ai to unlock HD FLUX.2 / Z-Image.',
+  models: [],
+};
+
 function mergeSettings(
   current: BhaiAISettings,
   patch: DeepPartial<BhaiAISettings>,
@@ -110,6 +121,7 @@ export function applyDiaThemeToDocument(settings: BhaiAISettings): void {
 interface SettingsState {
   settings: BhaiAISettings;
   providersStatus: ProvidersStatusResponse;
+  pollinationsStatus: PollinationsStatusResponse;
   usageStats: UsageStatsResponse | null;
   checkingProviders: boolean;
   backendOnline: boolean;
@@ -117,6 +129,7 @@ interface SettingsState {
   loading: boolean;
   hydrate: () => Promise<void>;
   refreshProviders: () => Promise<ProvidersStatusResponse>;
+  refreshPollinations: () => Promise<PollinationsStatusResponse>;
   refreshUsage: () => Promise<void>;
   resetUsage: () => Promise<void>;
   updateSettings: (patch: DeepPartial<BhaiAISettings>) => Promise<void>;
@@ -150,6 +163,7 @@ let latestUpdateSeq = 0;
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settings: loadCachedSettings(),
   providersStatus: EMPTY_PROVIDERS_STATUS,
+  pollinationsStatus: EMPTY_POLLINATIONS_STATUS,
   usageStats: null,
   checkingProviders: false,
   backendOnline: false,
@@ -160,16 +174,18 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ loading: true, checkingProviders: true, syncError: null });
     applyDiaThemeToDocument(get().settings);
     try {
-      const [remoteSettings, providersStatus, usageStats] = await Promise.all([
+      const [remoteSettings, providersStatus, usageStats, pollinationsStatus] = await Promise.all([
         api.getSettings(),
         api.getProvidersStatus(),
         api.getUsageStats(),
+        api.getPollinationsStatus().catch(() => EMPTY_POLLINATIONS_STATUS),
       ]);
       applyDiaThemeToDocument(remoteSettings);
       saveCachedSettings(remoteSettings);
       set({
         settings: remoteSettings,
         providersStatus,
+        pollinationsStatus,
         usageStats,
         checkingProviders: false,
         backendOnline: true,
@@ -198,6 +214,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         syncError: err instanceof Error ? err.message : 'Backend unreachable',
       });
       return get().providersStatus;
+    }
+  },
+
+  refreshPollinations: async () => {
+    try {
+      const pollinationsStatus = await api.getPollinationsStatus();
+      set({ pollinationsStatus });
+      return pollinationsStatus;
+    } catch {
+      return get().pollinationsStatus;
     }
   },
 

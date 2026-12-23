@@ -1,0 +1,267 @@
+"""Local upload storage and validation for images, PDFs, audio, and code/text attachments."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+from typing import Literal
+import uuid
+
+AttachmentKind = Literal["image", "pdf", "audio", "text"]
+
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB per file (safe for Gemini inlineData)
+MAX_TEXT_DECODE_CHARS = 120_000
+UPLOAD_ID_PATTERN = re.compile(r"^att_[a-f0-9]{12}$")
+
+IMAGE_MIMES: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+AUDIO_MIMES: dict[str, str] = {
+    ".webm": "audio/webm",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+}
+
+TEXT_EXTENSIONS: set[str] = {
+    ".txt",
+    ".md",
+    ".markdown",
+    ".csv",
+    ".tsv",
+    ".json",
+    ".jsonl",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".html",
+    ".htm",
+    ".css",
+    ".scss",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".py",
+    ".pyw",
+    ".java",
+    ".c",
+    ".h",
+    ".cpp",
+    ".hpp",
+    ".cs",
+    ".go",
+    ".rs",
+    ".rb",
+    ".php",
+    ".sql",
+    ".sh",
+    ".bash",
+    ".bat",
+    ".cmd",
+    ".ps1",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".log",
+    ".gitignore",
+    ".dockerfile",
+}
+
+TEXT_MIMES: set[str] = {
+    "text/plain",
+    "text/markdown",
+    "text/csv",
+    "text/tab-separated-values",
+    "text/html",
+    "text/css",
+    "text/javascript",
+    "text/xml",
+    "text/yaml",
+    "application/json",
+    "application/xml",
+    "application/javascript",
+    "application/x-yaml",
+    "application/yaml",
+    "application/sql",
+}
+
+MIME_ALIASES: dict[str, str] = {
+    "image/jpg": "image/jpeg",
+    "audio/mp3": "audio/mpeg",
+    "audio/x-wav": "audio/wav",
+    "audio/x-m4a": "audio/mp4",
+    "application/x-pdf": "application/pdf",
+}
+
+
+@dataclass(frozen=True)
+class AttachmentRecord:
+    id: str
+    name: str
+    mime_type: str
+    size_bytes: int
+    kind: AttachmentKind
+
+
+class UploadValidationError(ValueError):
+    def __init__(self, message: str, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _sanitize_filename(raw_name: str) -> str:
+    base = Path(raw_name.replace("\\", "/")).name.strip()
+    cleaned = re.sub(r"[\x00-\x1f\x7f<>:\"/|?*]+", "_", base)
+    return cleaned[:140] or "attachment"
+
+
+def _normalize_mime(raw_mime: str | None) -> str:
+    if not raw_mime:
+        return ""
+    head = raw_mime.split(";", 1)[0].strip().lower()
+    return MIME_ALIASES.get(head, head)
+
+
+def classify_upload(filename: str, content_type: str | None, data: bytes) -> tuple[AttachmentKind, str]:
+    ext = Path(filename).suffix.lower()
+    mime = _normalize_mime(content_type)
+
+    if ext == ".pdf" or mime == "application/pdf":
+        if not data.startswith(b"%PDF"):
+            raise UploadValidationError("The uploaded PDF file appears invalid or corrupted.", 415)
+        return ("pdf", "application/pdf")
+
+    if ext in IMAGE_MIMES or (mime in IMAGE_MIMES.values() and not ext):
+        resolved_mime = IMAGE_MIMES.get(ext, mime)
+        if resolved_mime in IMAGE_MIMES.values():
+            return ("image", resolved_mime)
+
+    if ext in AUDIO_MIMES or (mime.startswith("audio/") and mime != "audio/"):
+        resolved_mime = AUDIO_MIMES.get(ext, mime)
+        if resolved_mime.startswith("audio/"):
+            return ("audio", resolved_mime)
+
+    if ext in TEXT_EXTENSIONS or mime in TEXT_MIMES or mime.startswith("text/"):
+        if b"\x00" in data[:4096]:
+            raise UploadValidationError(
+                f"File '{filename}' contains binary data and cannot be read as text.",
+                415,
+            )
+        resolved_mime = mime if (mime.startswith("text/") or mime in TEXT_MIMES) else "text/plain"
+        return ("text", resolved_mime)
+
+    # Heuristic fallback only if extension is known code/config style without leading dot filename
+    if filename.lower() in {"dockerfile", "makefile", "readme", "license"} and b"\x00" not in data[:4096]:
+        return ("text", "text/plain")
+
+    raise UploadValidationError(
+        f"Unsupported file type for '{filename}'. Upload images (PNG/JPG/WebP/GIF), PDFs, audio clips, or text/code/CSV/JSON files.",
+        415,
+    )
+
+
+class UploadStore:
+    """Stores user-uploaded chat attachments cleanly under data_dir/uploads."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self._dir = data_dir / "uploads"
+        self._dir.mkdir(parents=True, exist_ok=True)
+
+    def _validate_id(self, attachment_id: str) -> str:
+        if not UPLOAD_ID_PATTERN.match(attachment_id):
+            raise UploadValidationError("Invalid attachment ID.", 400)
+        return attachment_id
+
+    def save(self, *, filename: str, content_type: str | None, data: bytes) -> AttachmentRecord:
+        if not data:
+            raise UploadValidationError("Cannot upload an empty file.", 400)
+        if len(data) > MAX_UPLOAD_BYTES:
+            limit_mb = MAX_UPLOAD_BYTES // (1024 * 1024)
+            raise UploadValidationError(f"File exceeds {limit_mb} MB limit.", 413)
+
+        safe_name = _sanitize_filename(filename)
+        kind, mime_type = classify_upload(safe_name, content_type, data)
+        att_id = f"att_{uuid.uuid4().hex[:12]}"
+
+        bin_path = self._dir / f"{att_id}.bin"
+        meta_path = self._dir / f"{att_id}.meta.json"
+        record = AttachmentRecord(
+            id=att_id,
+            name=safe_name,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            kind=kind,
+        )
+        bin_path.write_bytes(data)
+        meta_path.write_text(
+            json.dumps(
+                {
+                    "id": record.id,
+                    "name": record.name,
+                    "mime_type": record.mime_type,
+                    "size_bytes": record.size_bytes,
+                    "kind": record.kind,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return record
+
+    def get(self, attachment_id: str) -> tuple[AttachmentRecord, bytes] | None:
+        clean_id = self._validate_id(attachment_id)
+        meta_path = self._dir / f"{clean_id}.meta.json"
+        bin_path = self._dir / f"{clean_id}.bin"
+        if not meta_path.exists() or not bin_path.exists():
+            return None
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        record = AttachmentRecord(
+            id=str(meta["id"]),
+            name=str(meta["name"]),
+            mime_type=str(meta["mime_type"]),
+            size_bytes=int(meta["size_bytes"]),
+            kind=meta["kind"],
+        )
+        return record, bin_path.read_bytes()
+
+    def get_text_content(self, attachment_id: str, max_chars: int = MAX_TEXT_DECODE_CHARS) -> str | None:
+        loaded = self.get(attachment_id)
+        if not loaded:
+            return None
+        record, raw = loaded
+        if record.kind != "text":
+            return None
+        decoded = raw.decode("utf-8", errors="replace")
+        if len(decoded) > max_chars:
+            return (
+                decoded[:max_chars]
+                + f"\n\n[Truncated after {max_chars:,} characters; total size {len(decoded):,} chars]"
+            )
+        return decoded
+
+    def delete(self, attachment_id: str) -> bool:
+        try:
+            clean_id = self._validate_id(attachment_id)
+        except UploadValidationError:
+            return False
+        deleted = False
+        for suffix in (".bin", ".meta.json"):
+            target = self._dir / f"{clean_id}{suffix}"
+            if target.exists():
+                target.unlink()
+                deleted = True
+        return deleted

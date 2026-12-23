@@ -8,7 +8,6 @@ import {
   Pin,
   PinOff,
   Search,
-  Settings,
   SquarePen,
   Trash2,
   X,
@@ -419,14 +418,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* Bottom Profile + Settings */}
+      {/* Bottom Profile (opens Profile & Settings) */}
       <div
-        className="border-t p-2.5 space-y-1"
+        className="border-t p-2.5"
         style={{ borderColor: 'var(--dia-border-subtle)' }}
       >
         <button
           type="button"
           onClick={() => onOpenDrawer('settings', 'personalization')}
+          aria-label="Open Profile and Settings"
+          title="Profile & Settings"
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-[var(--dia-radius-control)] px-2 py-2 text-left transition hover:bg-white/8"
         >
           <div
@@ -449,16 +450,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {preferredRole || 'Personal Workspace'}
             </div>
           </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onOpenDrawer('settings', 'general')}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[var(--dia-radius-control)] px-2.5 py-2 text-[13px] transition hover:bg-white/8"
-          style={{ color: 'var(--dia-text-secondary)' }}
-        >
-          <Settings size={16} />
-          <span>Settings</span>
         </button>
       </div>
     </div>

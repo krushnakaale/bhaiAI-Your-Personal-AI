@@ -12,26 +12,40 @@ from typing import Any
 import uuid
 
 import psutil
-from fastapi import APIRouter, Body, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi import APIRouter, Body, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from app.config import APP_NAME, APP_VERSION, DEVELOPER, TAGLINE
 from app.schemas.chat import (
+    AttachmentItem,
     ChatStreamRequest,
+    ImageGenerateRequest,
+    ImageGenerateResponse,
+    PollinationsStatusResponse,
     ProvidersStatusResponse,
     UsageStatsResponse,
     VerifyGeminiKeyRequest,
     VerifyGeminiKeyResponse,
+    VerifyPollinationsKeyRequest,
 )
 from app.schemas.settings import BhaiAISettings
 from app.security.credentials import CredentialStore
+from app.services.images import (
+    POLLINATIONS_STUDIO_MODELS,
+    ImageGenerationError,
+    generate_image_asset,
+    invalidate_image_quota_cache,
+    probe_pollinations_key,
+)
 from app.services.providers import (
     ActiveStreamRegistry,
     get_live_providers_status,
+    invalidate_gemini_cache,
     probe_gemini,
     stream_gemini_chat,
 )
 from app.services.settings_repo import SettingsRepository
+from app.services.uploads import UploadStore, UploadValidationError
 
 router = APIRouter(prefix="/api", tags=["bhaiai"])
 
@@ -46,6 +60,10 @@ def _creds(request: Request) -> CredentialStore:
 
 def _streams(request: Request) -> ActiveStreamRegistry:
     return request.app.state.active_streams
+
+
+def _uploads(request: Request) -> UploadStore:
+    return request.app.state.uploads
 
 
 def _sse_line(event: str, payload: dict[str, Any]) -> str:
@@ -120,8 +138,17 @@ def reset_usage(request: Request) -> UsageStatsResponse:
 
 @router.get("/providers/status", response_model=ProvidersStatusResponse)
 async def providers_status(request: Request) -> ProvidersStatusResponse:
-    settings = _repo(request).get()
-    return await get_live_providers_status(settings, _creds(request))
+    repo = _repo(request)
+    settings = repo.get()
+    status_resp = await get_live_providers_status(
+        settings,
+        _creds(request),
+        http_client=request.app.state.http_client,
+    )
+    selectable = [m for m in status_resp.models if m.available]
+    if selectable and not settings.ai_models.default_model:
+        repo.patch({"ai_models": {"default_provider": "gemini", "default_model": selectable[0].id}})
+    return status_resp
 
 
 @router.post("/providers/gemini/verify", response_model=VerifyGeminiKeyResponse)
@@ -135,6 +162,8 @@ async def verify_gemini(
         payload.api_key.strip(),
         prefer_free_tier=settings.ai_models.prefer_free_tier,
         allow_paid_models=settings.ai_models.allow_paid_models,
+        http_client=request.app.state.http_client,
+        use_cache=False,
     )
     if status_item.status != "ready":
         return VerifyGeminiKeyResponse(
@@ -146,6 +175,8 @@ async def verify_gemini(
 
     saved = False
     if payload.save:
+        invalidate_gemini_cache()
+        invalidate_image_quota_cache()
         _creds(request).set_secret("gemini", payload.api_key.strip())
         saved = True
         selectable = [m for m in models if m.available]
@@ -175,6 +206,8 @@ async def test_saved_gemini(request: Request) -> VerifyGeminiKeyResponse:
         api_key,
         prefer_free_tier=settings.ai_models.prefer_free_tier,
         allow_paid_models=settings.ai_models.allow_paid_models,
+        http_client=request.app.state.http_client,
+        use_cache=False,
     )
     return VerifyGeminiKeyResponse(
         ok=status_item.status == "ready",
@@ -186,8 +219,161 @@ async def test_saved_gemini(request: Request) -> VerifyGeminiKeyResponse:
 
 @router.delete("/providers/gemini/key")
 def delete_gemini_key(request: Request) -> dict[str, bool]:
+    invalidate_gemini_cache()
+    invalidate_image_quota_cache()
     removed = _creds(request).delete_secret("gemini")
     return {"removed": removed}
+
+
+@router.get("/providers/pollinations/status", response_model=PollinationsStatusResponse)
+async def pollinations_status(request: Request) -> PollinationsStatusResponse:
+    key = _creds(request).get_secret("pollinations")
+    if not key:
+        return await probe_pollinations_key(None)
+    return PollinationsStatusResponse(
+        configured=True,
+        ok=True,
+        saved=True,
+        message="Pollinations Studio API key configured (HD models unlocked).",
+        models=POLLINATIONS_STUDIO_MODELS,
+    )
+
+
+@router.post("/providers/pollinations/verify", response_model=PollinationsStatusResponse)
+async def verify_pollinations(
+    request: Request,
+    payload: VerifyPollinationsKeyRequest,
+) -> PollinationsStatusResponse:
+    result = await probe_pollinations_key(
+        payload.api_key.strip(),
+        http_client=request.app.state.http_client,
+    )
+    if not result.ok:
+        return result
+    if payload.save:
+        _creds(request).set_secret("pollinations", payload.api_key.strip())
+    return PollinationsStatusResponse(
+        configured=True,
+        ok=True,
+        saved=payload.save,
+        message=result.message,
+        models=result.models,
+    )
+
+
+@router.post("/providers/pollinations/test", response_model=PollinationsStatusResponse)
+async def test_saved_pollinations(request: Request) -> PollinationsStatusResponse:
+    key = _creds(request).get_secret("pollinations")
+    if not key:
+        return PollinationsStatusResponse(
+            configured=False,
+            ok=False,
+            saved=False,
+            message="No saved Pollinations API key found.",
+            models=POLLINATIONS_STUDIO_MODELS,
+        )
+    return await probe_pollinations_key(
+        key,
+        http_client=request.app.state.http_client,
+    )
+
+
+@router.delete("/providers/pollinations/key")
+def delete_pollinations_key(request: Request) -> dict[str, bool]:
+    removed = _creds(request).delete_secret("pollinations")
+    return {"removed": removed}
+
+
+@router.post("/uploads", response_model=AttachmentItem)
+async def upload_attachment(
+    request: Request,
+    filename: str = Query(default="attachment", min_length=1, max_length=200),
+) -> AttachmentItem:
+    raw_bytes = await request.body()
+    content_type = request.headers.get("content-type", "")
+    try:
+        record = _uploads(request).save(
+            filename=filename,
+            content_type=content_type,
+            data=raw_bytes,
+        )
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return AttachmentItem(
+        id=record.id,
+        name=record.name,
+        mime_type=record.mime_type,
+        size_bytes=record.size_bytes,
+        kind=record.kind,
+        url=f"/api/uploads/{record.id}",
+    )
+
+
+@router.get("/uploads/{attachment_id}")
+def get_attachment(request: Request, attachment_id: str) -> Response:
+    try:
+        loaded = _uploads(request).get(attachment_id)
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    if not loaded:
+        raise HTTPException(status_code=404, detail="Attachment not found.")
+    record, raw_bytes = loaded
+    safe_name = record.name.replace('"', "")
+    return Response(
+        content=raw_bytes,
+        media_type=record.mime_type,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+        },
+    )
+
+
+@router.delete("/uploads/{attachment_id}")
+def delete_attachment(request: Request, attachment_id: str) -> dict[str, bool]:
+    deleted = _uploads(request).delete(attachment_id)
+    return {"deleted": deleted}
+
+
+@router.post("/images/generate", response_model=ImageGenerateResponse)
+async def generate_image(
+    request: Request,
+    payload: ImageGenerateRequest,
+) -> ImageGenerateResponse:
+    repo = _repo(request)
+    settings = repo.get()
+    api_key = _creds(request).get_secret("gemini")
+    pollinations_key = _creds(request).get_secret("pollinations")
+    try:
+        result = await generate_image_asset(
+            prompt=payload.prompt,
+            requested_model_id=payload.model_id,
+            image_model=payload.image_model,
+            aspect_ratio=payload.aspect_ratio,
+            style=payload.style,
+            quality=payload.quality,
+            auto_enhance=payload.auto_enhance,
+            negative_prompt=payload.negative_prompt,
+            reference_attachment_ids=payload.reference_attachment_ids,
+            api_key=api_key,
+            pollinations_key=pollinations_key,
+            settings=settings,
+            upload_store=_uploads(request),
+            http_client=request.app.state.http_client,
+        )
+    except ImageGenerationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    if result.usage:
+        repo.record_usage(
+            provider_id=result.provider_id,
+            model_id=result.model_id,
+            prompt_tokens=int(result.usage.get("prompt_tokens") or 0),
+            completion_tokens=int(result.usage.get("completion_tokens") or 0),
+            total_tokens=int(result.usage.get("total_tokens") or 0),
+            status="complete",
+        )
+    return result
 
 
 @router.post("/chat/cancel/{request_id}")
@@ -244,6 +430,9 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                 temperature=temperature,
                 timeout_sec=timeout_sec,
                 cancel_event=cancel_event,
+                response_style=payload.response_style,
+                upload_store=_uploads(request),
+                http_client=request.app.state.http_client,
             )
 
             async for item in upstream:

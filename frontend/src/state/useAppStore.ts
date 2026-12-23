@@ -1,12 +1,18 @@
 import { create } from 'zustand';
 import { api } from '@/services/api';
 import type {
+  ChatAttachment,
+  ComposerMode,
   Conversation,
+  ImageAspectRatio,
+  ImageQuality,
+  ImageStylePreset,
   LiveModelItem,
   MessageNode,
   ProviderId,
   SettingsSectionId,
   TokenUsage,
+  ToneStyle,
 } from '@/types/bhaiai';
 
 const CONVERSATIONS_STORAGE_KEY = 'bhaiai.conversations.v1';
@@ -27,6 +33,29 @@ export function deriveConversationTitle(prompt: string): string {
   if (!cleaned) return 'New Chat';
   if (cleaned.length <= 46) return cleaned;
   return `${cleaned.slice(0, 44).trimEnd()}…`;
+}
+
+export function detectImageGenerationIntent(prompt: string, hasAttachments = false): boolean {
+  const trimmed = prompt.trim();
+  if (!trimmed || hasAttachments) return false;
+  if (
+    /\b(code|html|css|svg|react|python|javascript|typescript|script|component|function|tag|tutorial|how to|explain|why|api|endpoint|upload|analyze|describe|summarize|what is in)\b/i.test(
+      trimmed,
+    )
+  ) {
+    return false;
+  }
+
+  const imageNoun =
+    /\b(image|img|images|imgs|picture|pic|photo|photos|artwork|illustration|wallpaper|logo|poster|icon|portrait|avatar|banner|thumbnail|chitra|tasveer)\b|फोटो|चित्र/i;
+  const creationVerb =
+    /\b(generate|create|draw|make|render|design|paint|sketch|produce|want|need|show|give|banav|banvo|banvun|banao|kadh|kadhun|pahije|havi|hava)\b/i;
+
+  if (imageNoun.test(trimmed) && creationVerb.test(trimmed)) {
+    return true;
+  }
+
+  return /^(?:please\s+)?(?:draw|sketch|paint)\s+(?:me\s+)?(?:a|an)\s+[a-z0-9]/i.test(trimmed);
 }
 
 export function getActiveMessagePath(conversation: Conversation | null): MessageNode[] {
@@ -50,7 +79,7 @@ export function getActiveMessagePath(conversation: Conversation | null): Message
 export function getContextMessagesBeforeNode(
   conversation: Conversation,
   targetNodeId: string,
-): Array<{ role: 'user' | 'assistant'; content: string }> {
+): Array<{ role: 'user' | 'assistant'; content: string; attachment_ids?: string[] }> {
   const chain: MessageNode[] = [];
   let cursor: MessageNode | undefined = conversation.nodes[targetNodeId];
   while (cursor) {
@@ -59,8 +88,19 @@ export function getContextMessagesBeforeNode(
   }
   chain.reverse();
   return chain
-    .filter((n) => n.status !== 'error' && n.content.trim().length > 0)
-    .map((n) => ({ role: n.role, content: n.content }));
+    .filter(
+      (n) =>
+        n.status !== 'error' &&
+        (n.content.trim().length > 0 || (n.attachments?.length ?? 0) > 0),
+    )
+    .map((n) => ({
+      role: n.role,
+      content: n.content,
+      attachment_ids:
+        n.attachments && n.attachments.length > 0
+          ? n.attachments.map((att) => att.id)
+          : undefined,
+    }));
 }
 
 export function getBranchSiblingInfo(
@@ -142,6 +182,15 @@ export type ActiveDrawer = null | 'search' | 'settings' | 'share' | 'info';
 let activeAbortController: AbortController | null = null;
 let activeRequestId: string | null = null;
 
+export interface ComposerDraftSeed {
+  text: string;
+  mode: ComposerMode;
+  style?: ImageStylePreset;
+  aspectRatio?: ImageAspectRatio;
+  quality?: ImageQuality;
+  seq: number;
+}
+
 interface AppState {
   conversations: Conversation[];
   activeConversationId: string | null;
@@ -155,12 +204,14 @@ interface AppState {
   settingsSection: SettingsSectionId;
   isGenerating: boolean;
   chatError: string | null;
+  composerDraftSeed: ComposerDraftSeed | null;
 
   setSidebarOpen: (open: boolean) => void;
   setMobileSidebarOpen: (open: boolean) => void;
   openDrawer: (drawer: ActiveDrawer, settingsSection?: SettingsSectionId) => void;
   closeDrawer: () => void;
   clearChatError: () => void;
+  prefillComposer: (seed: Omit<ComposerDraftSeed, 'seq'>) => void;
 
   syncSelectionWithAvailableModels: (models: LiveModelItem[], preferredDefaultModel?: string) => void;
   startNewChat: (options?: {
@@ -179,6 +230,14 @@ interface AppState {
 
   sendMessage: (params: {
     content: string;
+    attachments?: ChatAttachment[];
+    mode?: ComposerMode;
+    aspectRatio?: ImageAspectRatio;
+    imageStyle?: ImageStylePreset;
+    imageQuality?: ImageQuality;
+    imageModel?: string;
+    autoEnhance?: boolean;
+    responseStyle?: ToneStyle;
     availableModels: LiveModelItem[];
     autoTitle?: boolean;
     temperature?: number;
@@ -187,6 +246,7 @@ interface AppState {
   }) => Promise<void>;
   regenerateResponse: (params: {
     assistantNodeId: string;
+    responseStyle?: ToneStyle;
     availableModels: LiveModelItem[];
     temperature?: number;
     timeoutSec?: number;
@@ -195,6 +255,7 @@ interface AppState {
   editAndResend: (params: {
     userNodeId: string;
     newContent: string;
+    responseStyle?: ToneStyle;
     availableModels: LiveModelItem[];
     temperature?: number;
     timeoutSec?: number;
@@ -211,6 +272,7 @@ export const useAppStore = create<AppState>((set, get) => {
     conversationId: string,
     nodeId: string,
     updater: (node: MessageNode) => MessageNode,
+    persist = true,
   ) => {
     set((state) => {
       const updated = state.conversations.map((conv) => {
@@ -221,7 +283,9 @@ export const useAppStore = create<AppState>((set, get) => {
         };
         return { ...conv, nodes: nextNodes, updatedAt: nowIso() };
       });
-      savePersistedConversations(updated);
+      if (persist) {
+        savePersistedConversations(updated);
+      }
       return { conversations: updated };
     });
   };
@@ -240,7 +304,12 @@ export const useAppStore = create<AppState>((set, get) => {
     assistantNodeId: string;
     providerId: ProviderId;
     modelId: string;
-    contextMessages: Array<{ role: 'user' | 'assistant'; content: string }>;
+    contextMessages: Array<{
+      role: 'user' | 'assistant';
+      content: string;
+      attachment_ids?: string[];
+    }>;
+    responseStyle?: ToneStyle;
     temperature?: number;
     timeoutSec?: number;
     onUsageRecorded?: () => void;
@@ -260,6 +329,7 @@ export const useAppStore = create<AppState>((set, get) => {
           providerId: params.providerId,
           modelId: params.modelId,
           messages: params.contextMessages,
+          responseStyle: params.responseStyle,
           temperature: params.temperature,
           timeoutSec: params.timeoutSec,
         },
@@ -270,12 +340,26 @@ export const useAppStore = create<AppState>((set, get) => {
               noticeMessage: message,
               modelId: model_id ?? node.modelId,
             }));
+            if (model_id) {
+              set((state) => {
+                const updated = state.conversations.map((c) =>
+                  c.id === params.conversationId ? { ...c, modelId: model_id } : c,
+                );
+                savePersistedConversations(updated);
+                return { conversations: updated, draftModelId: model_id };
+              });
+            }
           },
           onDelta: (delta) => {
-            updateNode(params.conversationId, params.assistantNodeId, (node) => ({
-              ...node,
-              content: node.content + delta,
-            }));
+            updateNode(
+              params.conversationId,
+              params.assistantNodeId,
+              (node) => ({
+                ...node,
+                content: node.content + delta,
+              }),
+              false,
+            );
           },
           onDone: ({ finish_reason, model_id, usage }) => {
             updateNode(params.conversationId, params.assistantNodeId, (node) => ({
@@ -322,6 +406,81 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   };
 
+  const runImageGenerationIntoAssistantNode = async (params: {
+    conversationId: string;
+    assistantNodeId: string;
+    prompt: string;
+    modelId?: string;
+    imageModel?: string;
+    aspectRatio?: ImageAspectRatio;
+    style?: ImageStylePreset;
+    quality?: ImageQuality;
+    autoEnhance?: boolean;
+    referenceAttachmentIds?: string[];
+    onUsageRecorded?: () => void;
+  }) => {
+    activeAbortController?.abort();
+    const controller = new AbortController();
+    const reqId = createId('img');
+    activeAbortController = controller;
+    activeRequestId = reqId;
+
+    set({ isGenerating: true, chatError: null });
+
+    try {
+      const result = await api.generateImage(
+        {
+          requestId: reqId,
+          prompt: params.prompt,
+          modelId: params.modelId,
+          imageModel: params.imageModel,
+          aspectRatio: params.aspectRatio ?? '1:1',
+          style: params.style ?? 'realistic',
+          quality: params.quality ?? 'standard',
+          autoEnhance: params.autoEnhance ?? true,
+          referenceAttachmentIds: params.referenceAttachmentIds,
+        },
+        controller.signal,
+      );
+
+      updateNode(params.conversationId, params.assistantNodeId, (node) => ({
+        ...node,
+        modelId: result.model_id,
+        content: result.caption,
+        enhancedPrompt: result.enhanced_prompt ?? undefined,
+        imageStyle: result.style ?? params.style,
+        imageDimensions: result.dimensions ?? undefined,
+        noticeMessage: result.notice ?? undefined,
+        attachments: result.attachments,
+        status: 'complete',
+        usage: result.usage ?? undefined,
+      }));
+      params.onUsageRecorded?.();
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        updateNode(params.conversationId, params.assistantNodeId, (node) => ({
+          ...node,
+          status: 'cancelled',
+        }));
+      } else {
+        const message =
+          err instanceof Error ? err.message : 'Image generation failed.';
+        updateNode(params.conversationId, params.assistantNodeId, (node) => ({
+          ...node,
+          status: 'error',
+          errorMessage: message,
+        }));
+        set({ chatError: message });
+      }
+    } finally {
+      if (activeRequestId === reqId) {
+        activeAbortController = null;
+        activeRequestId = null;
+        set({ isGenerating: false });
+      }
+    }
+  };
+
   return {
     conversations: initialConversations,
     activeConversationId: null,
@@ -335,6 +494,7 @@ export const useAppStore = create<AppState>((set, get) => {
     settingsSection: 'general',
     isGenerating: false,
     chatError: null,
+    composerDraftSeed: null,
 
     setSidebarOpen: (open) => set({ sidebarOpen: open }),
     setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),
@@ -347,6 +507,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
     closeDrawer: () => set({ activeDrawer: null }),
     clearChatError: () => set({ chatError: null }),
+    prefillComposer: (seed) =>
+      set({ composerDraftSeed: { ...seed, seq: Date.now() } }),
 
     syncSelectionWithAvailableModels: (models, preferredDefaultModel) => {
       const selectable = models.filter((m) => m.available);
@@ -357,7 +519,9 @@ export const useAppStore = create<AppState>((set, get) => {
         (c) => c.id === state.activeConversationId,
       );
       const currentModelId = activeConv ? activeConv.modelId : state.draftModelId;
-      const exists = selectable.some((m) => m.id === currentModelId);
+      const isLegacyFallbackNeeded =
+        !activeConv && currentModelId === 'gemini-2.5-flash' && Boolean(preferredDefaultModel && preferredDefaultModel !== 'gemini-2.5-flash');
+      const exists = selectable.some((m) => m.id === currentModelId) && !isLegacyFallbackNeeded;
       if (!exists) {
         const chosen =
           selectable.find((m) => m.id === preferredDefaultModel) ?? selectable[0];
@@ -482,6 +646,14 @@ export const useAppStore = create<AppState>((set, get) => {
 
     sendMessage: async ({
       content,
+      attachments = [],
+      mode = 'chat',
+      aspectRatio = '1:1',
+      imageStyle = 'realistic',
+      imageQuality = 'standard',
+      imageModel,
+      autoEnhance = true,
+      responseStyle,
       availableModels,
       autoTitle = true,
       temperature,
@@ -489,17 +661,32 @@ export const useAppStore = create<AppState>((set, get) => {
       onUsageRecorded,
     }) => {
       const trimmed = content.trim();
-      if (!trimmed || get().isGenerating) return;
+      if ((!trimmed && attachments.length === 0) || get().isGenerating) return;
+
+      const isImageGeneration =
+        mode === 'image' || detectImageGenerationIntent(trimmed, attachments.length > 0);
 
       const state = get();
       let conversation = state.conversations.find(
         (c) => c.id === state.activeConversationId,
       );
 
-      const chosenModel = resolveSelectableModel(
-        availableModels,
-        conversation?.modelId ?? state.draftModelId,
-      );
+      const chosenModel =
+        resolveSelectableModel(
+          availableModels,
+          conversation?.modelId ?? state.draftModelId,
+        ) ??
+        (isImageGeneration
+          ? {
+              id: conversation?.modelId || state.draftModelId || 'gemini-3.1-flash-lite-image',
+              display_name: 'Image Generator',
+              provider_id: 'gemini' as const,
+              provider_name: 'Google Gemini',
+              is_free_tier: true,
+              available: true,
+              details: 'Image Generation',
+            }
+          : null);
 
       if (!chosenModel) {
         set({
@@ -517,7 +704,12 @@ export const useAppStore = create<AppState>((set, get) => {
           temporary: state.draftTemporary,
         });
         if (autoTitle && !conversation.temporary) {
-          conversation.title = deriveConversationTitle(trimmed);
+          const titleSeed =
+            trimmed ||
+            (attachments.length === 1
+              ? attachments[0].name
+              : `${attachments.length} uploaded files`);
+          conversation.title = deriveConversationTitle(titleSeed);
         }
         conversations = [conversation, ...conversations];
       } else {
@@ -537,6 +729,14 @@ export const useAppStore = create<AppState>((set, get) => {
         parentId: parentNode ? parentNode.id : null,
         role: 'user',
         content: trimmed,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        generationMode: isImageGeneration ? 'image' : 'chat',
+        imagePrompt: isImageGeneration ? trimmed : undefined,
+        imageAspectRatio: isImageGeneration ? aspectRatio : undefined,
+        imageStyle: isImageGeneration ? imageStyle : undefined,
+        imageQuality: isImageGeneration ? imageQuality : undefined,
+        imageModel: isImageGeneration ? imageModel : undefined,
+        imageEnhance: isImageGeneration ? autoEnhance : undefined,
         createdAt: nowIso(),
         providerId: chosenModel.provider_id,
         modelId: chosenModel.id,
@@ -550,6 +750,13 @@ export const useAppStore = create<AppState>((set, get) => {
         parentId: userNode.id,
         role: 'assistant',
         content: '',
+        generationMode: isImageGeneration ? 'image' : 'chat',
+        imagePrompt: isImageGeneration ? trimmed : undefined,
+        imageAspectRatio: isImageGeneration ? aspectRatio : undefined,
+        imageStyle: isImageGeneration ? imageStyle : undefined,
+        imageQuality: isImageGeneration ? imageQuality : undefined,
+        imageModel: isImageGeneration ? imageModel : undefined,
+        imageEnhance: isImageGeneration ? autoEnhance : undefined,
         createdAt: nowIso(),
         providerId: chosenModel.provider_id,
         modelId: chosenModel.id,
@@ -581,6 +788,26 @@ export const useAppStore = create<AppState>((set, get) => {
         chatError: null,
       });
 
+      if (isImageGeneration) {
+        const refIds = attachments
+          .filter((att) => att.kind === 'image')
+          .map((att) => att.id);
+        await runImageGenerationIntoAssistantNode({
+          conversationId: conversation.id,
+          assistantNodeId: assistantNode.id,
+          prompt: trimmed || 'Creative visual artwork',
+          modelId: chosenModel.id,
+          imageModel,
+          aspectRatio,
+          style: imageStyle,
+          quality: imageQuality,
+          autoEnhance,
+          referenceAttachmentIds: refIds,
+          onUsageRecorded,
+        });
+        return;
+      }
+
       const contextMessages = getContextMessagesBeforeNode(conversation, userNode.id);
       await runStreamIntoAssistantNode({
         conversationId: conversation.id,
@@ -588,6 +815,7 @@ export const useAppStore = create<AppState>((set, get) => {
         providerId: chosenModel.provider_id,
         modelId: chosenModel.id,
         contextMessages,
+        responseStyle,
         temperature,
         timeoutSec,
         onUsageRecorded,
@@ -596,6 +824,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     regenerateResponse: async ({
       assistantNodeId,
+      responseStyle,
       availableModels,
       temperature,
       timeoutSec,
@@ -613,7 +842,22 @@ export const useAppStore = create<AppState>((set, get) => {
       const parentUserNode = targetConv.nodes[assistantNode.parentId];
       if (!parentUserNode) return;
 
-      const chosenModel = resolveSelectableModel(availableModels, targetConv.modelId);
+      const isImageRegen =
+        assistantNode.generationMode === 'image' || parentUserNode.generationMode === 'image';
+
+      const chosenModel =
+        resolveSelectableModel(availableModels, targetConv.modelId) ??
+        (isImageRegen
+          ? {
+              id: targetConv.modelId || 'gemini-3.1-flash-lite-image',
+              display_name: 'Image Generator',
+              provider_id: 'gemini' as const,
+              provider_name: 'Google Gemini',
+              is_free_tier: true,
+              available: true,
+              details: 'Image Generation',
+            }
+          : null);
       if (!chosenModel) {
         set({
           chatError:
@@ -628,6 +872,13 @@ export const useAppStore = create<AppState>((set, get) => {
         parentId: parentUserNode.id,
         role: 'assistant',
         content: '',
+        generationMode: isImageRegen ? 'image' : 'chat',
+        imagePrompt: parentUserNode.imagePrompt ?? assistantNode.imagePrompt,
+        imageAspectRatio: parentUserNode.imageAspectRatio ?? assistantNode.imageAspectRatio,
+        imageStyle: parentUserNode.imageStyle ?? assistantNode.imageStyle,
+        imageQuality: parentUserNode.imageQuality ?? assistantNode.imageQuality,
+        imageModel: parentUserNode.imageModel ?? assistantNode.imageModel,
+        imageEnhance: parentUserNode.imageEnhance ?? assistantNode.imageEnhance,
         createdAt: nowIso(),
         providerId: chosenModel.provider_id,
         modelId: chosenModel.id,
@@ -648,6 +899,26 @@ export const useAppStore = create<AppState>((set, get) => {
       savePersistedConversations(updated);
       set({ conversations: updated, chatError: null });
 
+      if (isImageRegen) {
+        const refIds = (parentUserNode.attachments ?? [])
+          .filter((att) => att.kind === 'image')
+          .map((att) => att.id);
+        await runImageGenerationIntoAssistantNode({
+          conversationId: conversation.id,
+          assistantNodeId: newAssistantNode.id,
+          prompt: parentUserNode.imagePrompt || parentUserNode.content || 'Creative artwork',
+          modelId: chosenModel.id,
+          imageModel: parentUserNode.imageModel ?? assistantNode.imageModel,
+          aspectRatio: parentUserNode.imageAspectRatio ?? assistantNode.imageAspectRatio ?? '1:1',
+          style: parentUserNode.imageStyle ?? assistantNode.imageStyle ?? 'realistic',
+          quality: parentUserNode.imageQuality ?? assistantNode.imageQuality ?? 'standard',
+          autoEnhance: parentUserNode.imageEnhance ?? assistantNode.imageEnhance ?? true,
+          referenceAttachmentIds: refIds,
+          onUsageRecorded,
+        });
+        return;
+      }
+
       const contextMessages = getContextMessagesBeforeNode(
         conversation,
         parentUserNode.id,
@@ -658,6 +929,7 @@ export const useAppStore = create<AppState>((set, get) => {
         providerId: chosenModel.provider_id,
         modelId: chosenModel.id,
         contextMessages,
+        responseStyle,
         temperature,
         timeoutSec,
         onUsageRecorded,
@@ -667,13 +939,14 @@ export const useAppStore = create<AppState>((set, get) => {
     editAndResend: async ({
       userNodeId,
       newContent,
+      responseStyle,
       availableModels,
       temperature,
       timeoutSec,
       onUsageRecorded,
     }) => {
       const trimmed = newContent.trim();
-      if (!trimmed || get().isGenerating) return;
+      if (get().isGenerating) return;
 
       const state = get();
       const targetConv = state.conversations.find(
@@ -681,7 +954,26 @@ export const useAppStore = create<AppState>((set, get) => {
       );
       if (!targetConv || !targetConv.nodes[userNodeId]) return;
 
-      const chosenModel = resolveSelectableModel(availableModels, targetConv.modelId);
+      const existingOriginal = targetConv.nodes[userNodeId];
+      if (!trimmed && !(existingOriginal.attachments?.length ?? 0)) return;
+
+      const isImageGen =
+        existingOriginal.generationMode === 'image' ||
+        detectImageGenerationIntent(trimmed, Boolean(existingOriginal.attachments?.length));
+
+      const chosenModel =
+        resolveSelectableModel(availableModels, targetConv.modelId) ??
+        (isImageGen
+          ? {
+              id: targetConv.modelId || 'gemini-3.1-flash-lite-image',
+              display_name: 'Image Generator',
+              provider_id: 'gemini' as const,
+              provider_name: 'Google Gemini',
+              is_free_tier: true,
+              available: true,
+              details: 'Image Generation',
+            }
+          : null);
       if (!chosenModel) {
         set({
           chatError: 'No Gemini model is ready to resend. Check Settings -> AI Models.',
@@ -697,6 +989,14 @@ export const useAppStore = create<AppState>((set, get) => {
         parentId: original.parentId,
         role: 'user',
         content: trimmed,
+        attachments: original.attachments,
+        generationMode: isImageGen ? 'image' : 'chat',
+        imagePrompt: isImageGen ? trimmed : undefined,
+        imageAspectRatio: original.imageAspectRatio,
+        imageStyle: original.imageStyle,
+        imageQuality: original.imageQuality,
+        imageModel: original.imageModel,
+        imageEnhance: original.imageEnhance,
         createdAt: nowIso(),
         providerId: chosenModel.provider_id,
         modelId: chosenModel.id,
@@ -710,6 +1010,13 @@ export const useAppStore = create<AppState>((set, get) => {
         parentId: branchedUserNode.id,
         role: 'assistant',
         content: '',
+        generationMode: isImageGen ? 'image' : 'chat',
+        imagePrompt: isImageGen ? trimmed : undefined,
+        imageAspectRatio: original.imageAspectRatio,
+        imageStyle: original.imageStyle,
+        imageQuality: original.imageQuality,
+        imageModel: original.imageModel,
+        imageEnhance: original.imageEnhance,
         createdAt: nowIso(),
         providerId: chosenModel.provider_id,
         modelId: chosenModel.id,
@@ -738,6 +1045,26 @@ export const useAppStore = create<AppState>((set, get) => {
       savePersistedConversations(updated);
       set({ conversations: updated, chatError: null });
 
+      if (isImageGen) {
+        const refIds = (original.attachments ?? [])
+          .filter((att) => att.kind === 'image')
+          .map((att) => att.id);
+        await runImageGenerationIntoAssistantNode({
+          conversationId: conversation.id,
+          assistantNodeId: assistantNode.id,
+          prompt: trimmed || 'Creative visual artwork',
+          modelId: chosenModel.id,
+          imageModel: original.imageModel,
+          aspectRatio: original.imageAspectRatio ?? '1:1',
+          style: original.imageStyle ?? 'realistic',
+          quality: original.imageQuality ?? 'standard',
+          autoEnhance: original.imageEnhance ?? true,
+          referenceAttachmentIds: refIds,
+          onUsageRecorded,
+        });
+        return;
+      }
+
       const contextMessages = getContextMessagesBeforeNode(
         conversation,
         branchedUserNode.id,
@@ -748,6 +1075,7 @@ export const useAppStore = create<AppState>((set, get) => {
         providerId: chosenModel.provider_id,
         modelId: chosenModel.id,
         contextMessages,
+        responseStyle,
         temperature,
         timeoutSec,
         onUsageRecorded,

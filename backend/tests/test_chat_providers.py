@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -13,14 +14,19 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.security.credentials import CredentialStore, redact_secrets
+from app.services.images import invalidate_image_quota_cache
 
 
 class _MockGeminiState:
     def __init__(self) -> None:
         self.last_gemini_body: dict[str, Any] | None = None
         self.last_model_called: str | None = None
+        self.models_get_count: int = 0
         self.delay_sec: float = 0.0
         self.rate_limit_model: str | None = None
+        self.retired_model: str | None = None
+        self.image_limit_zero: bool = False
+        self.image_generate_calls: int = 0
         self.valid_gemini_key: str = "AIzaTestValidKey123456"
 
 
@@ -31,6 +37,7 @@ def _start_mock_gemini_server(state: _MockGeminiState) -> tuple[ThreadingHTTPSer
 
         def do_GET(self) -> None:
             if self.path.startswith("/models"):
+                state.models_get_count += 1
                 key = self.headers.get("x-goog-api-key")
                 if key != state.valid_gemini_key:
                     err = json.dumps({"error": {"message": "API key not valid."}}).encode("utf-8")
@@ -59,6 +66,12 @@ def _start_mock_gemini_server(state: _MockGeminiState) -> tuple[ThreadingHTTPSer
                             {
                                 "name": "models/gemini-2.5-flash-lite",
                                 "displayName": "Gemini 2.5 Flash-Lite",
+                                "supportedGenerationMethods": ["generateContent"],
+                                "inputTokenLimit": 1048576,
+                            },
+                            {
+                                "name": "models/gemini-3.5-flash-lite",
+                                "displayName": "Gemini 3.5 Flash-Lite",
                                 "supportedGenerationMethods": ["generateContent"],
                                 "inputTokenLimit": 1048576,
                             },
@@ -95,6 +108,24 @@ def _start_mock_gemini_server(state: _MockGeminiState) -> tuple[ThreadingHTTPSer
                     self.wfile.write(err)
                     return
 
+                if state.retired_model == model_segment:
+                    err = json.dumps(
+                        {
+                            "error": {
+                                "message": (
+                                    f"This model models/{model_segment} is no longer available to new users. "
+                                    "Please update your code to use models/gemini-3.5-flash-lite for the latest features."
+                                )
+                            }
+                        }
+                    ).encode("utf-8")
+                    self.send_response(404)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err)))
+                    self.end_headers()
+                    self.wfile.write(err)
+                    return
+
                 if state.rate_limit_model == model_segment:
                     err = json.dumps({"error": {"message": "Quota exceeded"}}).encode("utf-8")
                     self.send_response(429)
@@ -120,6 +151,71 @@ def _start_mock_gemini_server(state: _MockGeminiState) -> tuple[ThreadingHTTPSer
                         time.sleep(state.delay_sec)
                     self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode("utf-8"))
                     self.wfile.flush()
+                return
+
+            if self.path.startswith("/models/") and ":generateContent" in self.path:
+                model_segment = self.path.split("/models/")[1].split(":")[0]
+                if "image" not in model_segment and "nano-banana" not in model_segment:
+                    raw_text = ""
+                    try:
+                        raw_text = str(parsed["contents"][0]["parts"][0]["text"])
+                    except Exception:
+                        pass
+                    enhanced_text = (
+                        f"Photorealistic 85mm DSLR photograph of {raw_text}, natural lighting, "
+                        "authentic skin textures, shallow depth of field, razor-sharp focus"
+                    )
+                    body = json.dumps(
+                        {"candidates": [{"content": {"parts": [{"text": enhanced_text}]}}]}
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                state.image_generate_calls += 1
+                if state.image_limit_zero:
+                    err = json.dumps(
+                        {
+                            "error": {
+                                "code": 429,
+                                "message": (
+                                    f"Quota exceeded for metric: generativelanguage.googleapis.com/"
+                                    f"generate_content_free_tier_input_token_count, limit: 0, model: {model_segment}"
+                                ),
+                            }
+                        }
+                    ).encode("utf-8")
+                    self.send_response(429)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err)))
+                    self.end_headers()
+                    self.wfile.write(err)
+                    return
+
+                png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfakeimg").decode("ascii")
+                body = json.dumps(
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {"text": f"Artwork ready from {model_segment}."},
+                                        {"inlineData": {"mimeType": "image/png", "data": png_b64}},
+                                    ]
+                                }
+                            }
+                        ],
+                        "usageMetadata": {"promptTokenCount": 14, "candidatesTokenCount": 120, "totalTokenCount": 134},
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
 
             self.send_response(404)
@@ -186,7 +282,7 @@ def test_gemini_discovery_streaming_usage_and_paid_guard(tmp_path: Path, monkeyp
             body = ok.json()
             assert body["ok"] is True
             assert body["saved"] is True
-            assert body["models"][0]["id"] == "gemini-2.5-flash"
+            assert body["models"][0]["id"] == "gemini-3.5-flash-lite"
             assert body["models"][0]["is_free_tier"] is True
             assert body["models"][0]["available"] is True
 
@@ -210,12 +306,14 @@ def test_gemini_discovery_streaming_usage_and_paid_guard(tmp_path: Path, monkeyp
             events_blocked = _parse_sse(paid_blocked.text)
             assert any(n == "error" and d["code"] == "PAID_MODEL_APPROVAL_REQUIRED" for n, d in events_blocked)
 
-            # Streaming free-tier Flash forwards custom instructions & records SQLite token usage
+            # Zero-preflight check: normal streaming calls /streamGenerateContent without extra GET /models
+            state.models_get_count = 0
             stream_resp = client.post(
                 "/api/chat/stream",
                 json={
                     "provider_id": "gemini",
                     "model_id": "gemini-2.5-flash",
+                    "response_style": "concise",
                     "messages": [
                         {"role": "user", "content": "Hi"},
                         {"role": "assistant", "content": "Hello!"},
@@ -224,11 +322,15 @@ def test_gemini_discovery_streaming_usage_and_paid_guard(tmp_path: Path, monkeyp
                 },
             )
             assert stream_resp.status_code == 200
+            assert state.models_get_count == 0
             events = _parse_sse(stream_resp.text)
             deltas = "".join(d["text"] for name, d in events if name == "delta")
             assert deltas == "[gemini-2.5-flash] Gemini verified reply."
             assert state.last_gemini_body is not None
-            assert "Uses Python and React" in state.last_gemini_body["systemInstruction"]["parts"][0]["text"]
+            sys_txt = state.last_gemini_body["systemInstruction"]["parts"][0]["text"]
+            assert "Answer clarity rules:" in sys_txt
+            assert "Direct & Crisp" in sys_txt
+            assert "Uses Python and React" in sys_txt
             assert len(state.last_gemini_body["contents"]) == 3
 
             usage = client.get("/api/usage").json()
@@ -252,7 +354,7 @@ def test_gemini_rate_limit_free_fallback_and_cancellation(tmp_path: Path, monkey
                 json={"api_key": state.valid_gemini_key, "save": True},
             )
 
-            # Simulate 429 on gemini-2.5-flash -> falls back ONLY to free-tier gemini-2.5-flash-lite
+            # Simulate 429 on gemini-2.5-flash -> falls back ONLY to free-tier gemini-3.5-flash-lite
             state.rate_limit_model = "gemini-2.5-flash"
             fallback_resp = client.post(
                 "/api/chat/stream",
@@ -264,9 +366,28 @@ def test_gemini_rate_limit_free_fallback_and_cancellation(tmp_path: Path, monkey
             )
             events = _parse_sse(fallback_resp.text)
             notices = [d for name, d in events if name == "notice"]
-            assert notices and "gemini-2.5-flash-lite" in notices[0]["message"]
+            assert notices and "gemini-3.5-flash-lite" in notices[0]["message"]
             deltas = "".join(d["text"] for name, d in events if name == "delta")
-            assert "[gemini-2.5-flash-lite]" in deltas
+            assert "[gemini-3.5-flash-lite]" in deltas
+
+            # Simulate retired model 404 ("no longer available to new users") -> falls back to suggested model
+            state.rate_limit_model = None
+            state.retired_model = "gemini-2.5-flash"
+            retired_resp = client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "gemini",
+                    "model_id": "gemini-2.5-flash",
+                    "messages": [{"role": "user", "content": "Retired fallback test"}],
+                },
+            )
+            retired_events = _parse_sse(retired_resp.text)
+            retired_notices = [d for name, d in retired_events if name == "notice"]
+            assert retired_notices and "gemini-3.5-flash-lite" in retired_notices[0]["message"]
+            assert "[gemini-3.5-flash-lite]" in "".join(
+                d["text"] for name, d in retired_events if name == "delta"
+            )
+            state.retired_model = None
 
             # Test mid-stream cancellation
             state.rate_limit_model = None
@@ -294,3 +415,234 @@ def test_gemini_rate_limit_free_fallback_and_cancellation(tmp_path: Path, monkey
             assert done_events and done_events[-1]["finish_reason"] == "cancelled"
     finally:
         server.shutdown()
+
+
+def test_upload_images_text_and_gemini_multimodal_streaming(tmp_path: Path, monkeypatch) -> None:
+    state = _MockGeminiState()
+    server, port = _start_mock_gemini_server(state)
+    monkeypatch.setenv("BHAIAI_GEMINI_BASE_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    try:
+        app = create_app(data_dir=tmp_path)
+        with TestClient(app) as client:
+            client.post(
+                "/api/providers/gemini/verify",
+                json={"api_key": state.valid_gemini_key, "save": True},
+            )
+
+            # Reject unsupported executable upload cleanly
+            bad_upload = client.post(
+                "/api/uploads?filename=payload.exe",
+                content=b"MZ\x00\x00",
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            assert bad_upload.status_code == 415
+
+            # Upload an image and verify GET + DELETE lifecycle
+            png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+            img_up = client.post(
+                "/api/uploads?filename=screenshot.png",
+                content=png_bytes,
+                headers={"Content-Type": "image/png"},
+            )
+            assert img_up.status_code == 200
+            img_meta = img_up.json()
+            assert img_meta["kind"] == "image"
+            assert img_meta["mime_type"] == "image/png"
+            fetched = client.get(img_meta["url"])
+            assert fetched.status_code == 200
+            assert fetched.content == png_bytes
+
+            # Upload a Python source file
+            code_up = client.post(
+                "/api/uploads?filename=helper.py",
+                content=b"def add(a, b):\n    return a + b\n",
+                headers={"Content-Type": "text/x-python"},
+            )
+            assert code_up.status_code == 200
+            code_meta = code_up.json()
+            assert code_meta["kind"] == "text"
+
+            # Stream Gemini chat referencing both attachments even without text prompt
+            stream_resp = client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "gemini",
+                    "model_id": "gemini-3.5-flash-lite",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": "",
+                            "attachment_ids": [img_meta["id"], code_meta["id"]],
+                        }
+                    ],
+                },
+            )
+            assert stream_resp.status_code == 200
+            events = _parse_sse(stream_resp.text)
+            deltas = "".join(d["text"] for name, d in events if name == "delta")
+            assert "[gemini-3.5-flash-lite]" in deltas
+            assert state.last_gemini_body is not None
+            parts = state.last_gemini_body["contents"][0]["parts"]
+            assert any(
+                "inlineData" in p and p["inlineData"]["mimeType"] == "image/png"
+                for p in parts
+            )
+            assert any(
+                "text" in p and "def add(a, b):" in p["text"]
+                for p in parts
+            )
+
+            # Delete uploaded asset
+            deleted = client.delete(f"/api/uploads/{img_meta['id']}").json()
+            assert deleted["deleted"] is True
+            assert client.get(img_meta["url"]).status_code == 404
+    finally:
+        server.shutdown()
+
+
+def test_image_generation_gemini_and_pollinations_fallback(tmp_path: Path, monkeypatch) -> None:
+    invalidate_image_quota_cache()
+    state = _MockGeminiState()
+    gemini_server, gemini_port = _start_mock_gemini_server(state)
+    pollinations_calls = 0
+    studio_calls = 0
+    last_studio_auth = ""
+    last_studio_path = ""
+
+    class PollinationsHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def do_GET(self) -> None:
+            nonlocal pollinations_calls, studio_calls, last_studio_auth, last_studio_path
+            if self.path.startswith("/account/profile"):
+                auth = self.headers.get("Authorization", "")
+                if auth == "Bearer pk_valid_studio_key":
+                    body = json.dumps({"tier": "free", "valid": True}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    err = json.dumps({"error": {"message": "Invalid key"}}).encode("utf-8")
+                    self.send_response(401)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err)))
+                    self.end_headers()
+                    self.wfile.write(err)
+                return
+
+            if self.path.startswith("/studio/"):
+                studio_calls += 1
+                last_studio_auth = self.headers.get("Authorization", "")
+                last_studio_path = self.path
+            else:
+                pollinations_calls += 1
+
+            fake_jpeg = b"\xff\xd8\xff\xe0" + (b"0" * 400)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(fake_jpeg)))
+            self.end_headers()
+            self.wfile.write(fake_jpeg)
+
+    poll_server = ThreadingHTTPServer(("127.0.0.1", 0), PollinationsHandler)
+    poll_port = poll_server.server_address[1]
+    threading.Thread(target=poll_server.serve_forever, daemon=True).start()
+
+    monkeypatch.setenv("BHAIAI_GEMINI_BASE_URL", f"http://127.0.0.1:{gemini_port}")
+    monkeypatch.setenv("BHAIAI_POLLINATIONS_BASE_URL", f"http://127.0.0.1:{poll_port}/prompt")
+    monkeypatch.setenv("BHAIAI_POLLINATIONS_STUDIO_URL", f"http://127.0.0.1:{poll_port}/studio")
+    monkeypatch.setenv("BHAIAI_POLLINATIONS_ACCOUNT_URL", f"http://127.0.0.1:{poll_port}/account/profile")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    try:
+        app = create_app(data_dir=tmp_path)
+        with TestClient(app) as client:
+            client.post(
+                "/api/providers/gemini/verify",
+                json={"api_key": state.valid_gemini_key, "save": True},
+            )
+
+            # 1) Gemini Nano Banana succeeds directly with Prompt Director realistic enhancement
+            ok_img = client.post(
+                "/api/images/generate",
+                json={
+                    "prompt": "Minimal cyan robot logo",
+                    "aspect_ratio": "1:1",
+                    "style": "realistic",
+                    "auto_enhance": True,
+                },
+            )
+            assert ok_img.status_code == 200
+            body_ok = ok_img.json()
+            assert body_ok["provider_id"] == "gemini"
+            assert "Photorealistic 85mm DSLR photograph" in (body_ok["enhanced_prompt"] or "")
+            assert len(body_ok["attachments"]) == 1
+            assert client.get(body_ok["attachments"][0]["url"]).status_code == 200
+
+            # 2) When Gemini returns limit: 0 free-tier quota error, falls back to Pollinations & caches cooldown
+            state.image_limit_zero = True
+            state.image_generate_calls = 0
+            fb_img = client.post(
+                "/api/images/generate",
+                json={"prompt": "Sahyadri mountain sunset", "aspect_ratio": "16:9", "style": "cinematic"},
+            )
+            assert fb_img.status_code == 200
+            body_fb = fb_img.json()
+            assert body_fb["provider_id"] == "pollinations"
+            assert body_fb["dimensions"] == "768x432"
+            assert "limit: 0" in (body_fb["notice"] or "")
+            assert client.get(body_fb["attachments"][0]["url"]).status_code == 200
+            assert pollinations_calls == 1
+            assert state.image_generate_calls == 1
+
+            # Subsequent call during cooldown skips straight to Pollinations without another Gemini 429 hit
+            fb_img2 = client.post(
+                "/api/images/generate",
+                json={"prompt": "Cyberpunk workspace", "aspect_ratio": "1:1"},
+            )
+            assert fb_img2.status_code == 200
+            assert state.image_generate_calls == 1
+            assert pollinations_calls == 2
+
+            # 3) Pollinations Studio API key verification, DPAPI save, and HD 1024px Studio routing
+            bad_poll = client.post(
+                "/api/providers/pollinations/verify",
+                json={"api_key": "pk_bad_key", "save": True},
+            )
+            assert bad_poll.json()["ok"] is False
+            assert bad_poll.json()["saved"] is False
+
+            good_poll = client.post(
+                "/api/providers/pollinations/verify",
+                json={"api_key": "pk_valid_studio_key", "save": True},
+            )
+            assert good_poll.json()["ok"] is True
+            assert good_poll.json()["saved"] is True
+
+            hd_img = client.post(
+                "/api/images/generate",
+                json={
+                    "prompt": "ek marathi warrior portrait",
+                    "aspect_ratio": "1:1",
+                    "style": "portrait",
+                    "quality": "hd",
+                    "image_model": "flux-klein",
+                },
+            )
+            assert hd_img.status_code == 200
+            hd_body = hd_img.json()
+            assert hd_body["provider_id"] == "pollinations-studio"
+            assert hd_body["model_id"] == "flux-klein"
+            assert hd_body["dimensions"] == "1024x1024"
+            assert studio_calls == 1
+            assert last_studio_auth == "Bearer pk_valid_studio_key"
+            assert "width=1024" in last_studio_path and "negative_prompt=" in last_studio_path
+
+            assert client.delete("/api/providers/pollinations/key").json()["removed"] is True
+    finally:
+        invalidate_image_quota_cache()
+        gemini_server.shutdown()
+        poll_server.shutdown()
