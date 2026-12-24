@@ -23,6 +23,8 @@ import type {
   DeepPartial,
   DiaAtmosphere,
   PollinationsStatusResponse,
+  ProviderId,
+  ProviderStatusItem,
   ProvidersStatusResponse,
   SettingsSectionId,
   ThemeMode,
@@ -176,6 +178,205 @@ const SelectControl: React.FC<{
   </select>
 );
 
+const CLOUD_PROVIDER_CARDS: Array<{
+  id: ProviderId;
+  title: string;
+  hint: string;
+  placeholderNew: string;
+  placeholderReplace: string;
+  inputAriaLabel: string;
+  removeAriaLabel: string;
+}> = [
+  {
+    id: 'gemini',
+    title: 'Google Gemini API (Primary Multimodal Provider)',
+    hint: 'Encrypted locally via OS vault/DPAPI. Supports fast Flash streaming, PDFs, audio, images & Imagen.',
+    placeholderNew: 'AIza...',
+    placeholderReplace: 'Paste a new Gemini API key to replace stored key',
+    inputAriaLabel: 'Gemini API key',
+    removeAriaLabel: 'Remove stored Gemini API key',
+  },
+  {
+    id: 'groq',
+    title: 'Groq API (Ultra-Fast Cloud Inference)',
+    hint: 'Instant streaming on free-tier Groq cloud models (Llama 3.3, Llama 4, Qwen, DeepSeek).',
+    placeholderNew: 'gsk_...',
+    placeholderReplace: 'Paste a new Groq API key to replace stored key',
+    inputAriaLabel: 'Groq API key',
+    removeAriaLabel: 'Remove stored Groq API key',
+  },
+  {
+    id: 'openrouter',
+    title: 'OpenRouter API (Multi-Model Cloud Router)',
+    hint: 'Unified router for free-tier (:free) and optional flagship cloud models.',
+    placeholderNew: 'sk-or-v1-...',
+    placeholderReplace: 'Paste a new OpenRouter API key to replace stored key',
+    inputAriaLabel: 'OpenRouter API key',
+    removeAriaLabel: 'Remove stored OpenRouter API key',
+  },
+];
+
+const ProviderCredentialCard: React.FC<{
+  config: (typeof CLOUD_PROVIDER_CARDS)[number];
+  provider?: ProviderStatusItem;
+  onRefreshProviders: () => Promise<ProvidersStatusResponse>;
+}> = ({ config, provider, onRefreshProviders }) => {
+  const [keyInput, setKeyInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handleVerify = async () => {
+    const key = keyInput.trim();
+    if (!key || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await api.verifyProviderKey(config.id, key, true);
+      setFeedback({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        setKeyInput('');
+        await onRefreshProviders();
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : `Failed to verify ${config.title}.`,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTest = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await api.testSavedProvider(config.id);
+      setFeedback({ ok: res.ok, text: res.message });
+      await onRefreshProviders();
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Connectivity test failed.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await api.deleteProviderKey(config.id);
+      await onRefreshProviders();
+      setFeedback({ ok: true, text: `Stored ${config.id.toUpperCase()} API key removed.` });
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Could not remove API key.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Group title={config.title} hint={config.hint}>
+      <div className="space-y-3 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <KeyRound size={15} style={{ color: 'var(--dia-accent)' }} />
+            <div>
+              <div className="text-xs font-medium">API Credential</div>
+              <div className="text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
+                {provider?.message || 'Enter your API key to verify and discover models.'}
+              </div>
+            </div>
+          </div>
+          <span
+            className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] uppercase ${
+              provider?.status === 'ready'
+                ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
+                : provider?.configured
+                  ? 'border-rose-400/30 bg-rose-400/10 text-rose-300'
+                  : 'border-amber-400/30 bg-amber-400/10 text-amber-300'
+            }`}
+            style={{ fontFamily: 'var(--font-mono)' }}
+          >
+            {provider?.status === 'ready'
+              ? `Ready (${provider.model_count})`
+              : provider?.configured
+                ? 'Error'
+                : 'Optional'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="password"
+            value={keyInput}
+            onChange={(e) => setKeyInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void handleVerify()}
+            placeholder={
+              provider?.configured ? config.placeholderReplace : config.placeholderNew
+            }
+            autoComplete="off"
+            spellCheck={false}
+            aria-label={config.inputAriaLabel}
+            className="min-w-0 flex-1 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs outline-none"
+            style={{
+              borderColor: 'var(--dia-border)',
+              background: 'var(--dia-bg-input)',
+              fontFamily: 'var(--font-mono)',
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => void handleVerify()}
+            disabled={busy || !keyInput.trim()}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40"
+            style={{ background: 'var(--dia-gradient-cta)' }}
+          >
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+            Verify & Save
+          </button>
+
+          {provider?.configured && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleTest()}
+                disabled={busy}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs"
+                style={{ borderColor: 'var(--dia-border)' }}
+              >
+                <Wifi size={13} /> Test Connection
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRemove()}
+                disabled={busy}
+                aria-label={config.removeAriaLabel}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-300"
+              >
+                <Trash2 size={13} /> Remove
+              </button>
+            </>
+          )}
+        </div>
+
+        {feedback && (
+          <p className={`text-[11px] ${feedback.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
+            {feedback.text}
+          </p>
+        )}
+      </div>
+    </Group>
+  );
+};
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialSection,
   settings,
@@ -193,75 +394,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
 
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
-  const [geminiBusy, setGeminiBusy] = useState(false);
-  const [geminiFeedback, setGeminiFeedback] = useState<{ ok: boolean; text: string } | null>(
-    null,
-  );
-
   const [pollKeyInput, setPollKeyInput] = useState('');
   const [pollBusy, setPollBusy] = useState(false);
   const [pollFeedback, setPollFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const geminiProvider = providersStatus.providers.find((p) => p.id === 'gemini');
-  const plannedProviders = providersStatus.providers.filter((p) => p.status === 'planned');
-
-  const handleVerifyGemini = async () => {
-    const key = geminiKeyInput.trim();
-    if (!key || geminiBusy) return;
-    setGeminiBusy(true);
-    setGeminiFeedback(null);
-    try {
-      const res = await api.verifyGeminiKey(key, true);
-      setGeminiFeedback({ ok: res.ok, text: res.message });
-      if (res.ok) {
-        setGeminiKeyInput('');
-        await onRefreshProviders();
-      }
-    } catch (err) {
-      setGeminiFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Failed to verify Gemini API key.',
-      });
-    } finally {
-      setGeminiBusy(false);
-    }
-  };
-
-  const handleTestSavedGemini = async () => {
-    if (geminiBusy) return;
-    setGeminiBusy(true);
-    setGeminiFeedback(null);
-    try {
-      const res = await api.testSavedGemini();
-      setGeminiFeedback({ ok: res.ok, text: res.message });
-      await onRefreshProviders();
-    } catch (err) {
-      setGeminiFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Connectivity test failed.',
-      });
-    } finally {
-      setGeminiBusy(false);
-    }
-  };
-
-  const handleRemoveGeminiKey = async () => {
-    setGeminiBusy(true);
-    setGeminiFeedback(null);
-    try {
-      await api.deleteGeminiKey();
-      await onRefreshProviders();
-      setGeminiFeedback({ ok: true, text: 'Stored Gemini API key removed.' });
-    } catch (err) {
-      setGeminiFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Could not remove Gemini key.',
-      });
-    } finally {
-      setGeminiBusy(false);
-    }
-  };
 
   const handleVerifyPollinations = async () => {
     const key = pollKeyInput.trim();
@@ -575,109 +710,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {section === 'ai_models' && (
               <div className="space-y-5">
-                <Group
-                  title="Google Gemini API (Primary Cloud Provider)"
-                  hint="Encrypted locally via Windows DPAPI. Models are discovered dynamically from Google Gemini."
-                >
-                  <div className="space-y-3 p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <KeyRound size={15} style={{ color: 'var(--dia-accent)' }} />
-                        <div>
-                          <div className="text-xs font-medium">API Credential</div>
-                          <div className="text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
-                            {geminiProvider?.message ||
-                              'Enter your Gemini API key to verify and discover models.'}
-                          </div>
-                        </div>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] uppercase ${
-                          geminiProvider?.status === 'ready'
-                            ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
-                            : 'border-amber-400/30 bg-amber-400/10 text-amber-300'
-                        }`}
-                        style={{ fontFamily: 'var(--font-mono)' }}
-                      >
-                        {geminiProvider?.status === 'ready'
-                          ? `Ready (${geminiProvider.model_count})`
-                          : geminiProvider?.configured
-                            ? 'Error'
-                            : 'Missing'}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        type="password"
-                        value={geminiKeyInput}
-                        onChange={(e) => setGeminiKeyInput(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && void handleVerifyGemini()}
-                        placeholder={
-                          geminiProvider?.configured
-                            ? 'Paste a new Gemini API key to replace stored key'
-                            : 'AIza...'
-                        }
-                        autoComplete="off"
-                        spellCheck={false}
-                        aria-label="Gemini API key"
-                        className="min-w-0 flex-1 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs outline-none"
-                        style={{
-                          borderColor: 'var(--dia-border)',
-                          background: 'var(--dia-bg-input)',
-                          fontFamily: 'var(--font-mono)',
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleVerifyGemini()}
-                        disabled={geminiBusy || !geminiKeyInput.trim()}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40"
-                        style={{ background: 'var(--dia-gradient-cta)' }}
-                      >
-                        {geminiBusy ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : (
-                          <CheckCircle2 size={13} />
-                        )}
-                        Verify & Save
-                      </button>
-
-                      {geminiProvider?.configured && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleTestSavedGemini()}
-                            disabled={geminiBusy}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs"
-                            style={{ borderColor: 'var(--dia-border)' }}
-                          >
-                            <Wifi size={13} /> Test Connection
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveGeminiKey()}
-                            disabled={geminiBusy}
-                            aria-label="Remove stored Gemini API key"
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-300"
-                          >
-                            <Trash2 size={13} /> Remove
-                          </button>
-                        </>
-                      )}
-                    </div>
-
-                    {geminiFeedback && (
-                      <p
-                        className={`text-[11px] ${
-                          geminiFeedback.ok ? 'text-emerald-300' : 'text-rose-300'
-                        }`}
-                      >
-                        {geminiFeedback.text}
-                      </p>
-                    )}
-                  </div>
-                </Group>
+                {CLOUD_PROVIDER_CARDS.map((card) => (
+                  <ProviderCredentialCard
+                    key={card.id}
+                    config={card}
+                    provider={providersStatus.providers.find((p) => p.id === card.id)}
+                    onRefreshProviders={onRefreshProviders}
+                  />
+                ))}
 
                 <Group
                   title="AI Image Studio (Pollinations Key — Optional)"
@@ -893,33 +933,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </Row>
                 </Group>
-
-                {plannedProviders.length > 0 && (
-                  <Group
-                    title="Secondary Cloud Providers"
-                    hint="Activated sequentially after Google Gemini chat verification."
-                  >
-                    {plannedProviders.map((p) => (
-                      <Row key={p.id} label={p.name} description={p.message}>
-                        <span
-                          className="rounded-full border px-2.5 py-0.5 text-[10px] uppercase"
-                          style={{
-                            fontFamily: 'var(--font-mono)',
-                            borderColor: 'var(--dia-border)',
-                            color: 'var(--dia-text-dim)',
-                          }}
-                        >
-                          Next
-                        </span>
-                      </Row>
-                    ))}
-                  </Group>
-                )}
               </div>
             )}
 
             {section === 'personalization' && (
-              <Group title="User Profile & Tone" hint="Included in system instructions sent to Gemini.">
+              <Group title="User Profile & Tone" hint="Included in system instructions sent to your Cloud AI model.">
                 <Row label="Display name">
                   <input
                     value={settings.personalization.display_name}
@@ -980,7 +998,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {section === 'custom_instructions' && (
-              <Group title="Custom Instructions" hint="Injected directly into Google Gemini systemInstruction.">
+              <Group title="Custom Instructions" hint="Injected directly into the active AI system prompt.">
                 <div className="space-y-3 p-4">
                   <div>
                     <label htmlFor="ci-about" className="mb-1.5 block text-xs font-medium">

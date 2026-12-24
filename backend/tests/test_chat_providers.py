@@ -646,3 +646,218 @@ def test_image_generation_gemini_and_pollinations_fallback(tmp_path: Path, monke
         invalidate_image_quota_cache()
         gemini_server.shutdown()
         poll_server.shutdown()
+
+
+def test_cross_platform_local_vault_and_env_fallbacks(tmp_path: Path, monkeypatch) -> None:
+    store = CredentialStore(tmp_path)
+    store._use_dpapi = False
+    store._path = tmp_path / "credentials.local.json"
+
+    secret = "gsk_TestCrossPlatformVaultKey987654"
+    store.set_secret("groq", secret)
+    raw = (tmp_path / "credentials.local.json").read_text(encoding="utf-8")
+    assert secret not in raw
+    assert (tmp_path / ".vault.key").exists()
+    assert store.get_secret("groq") == secret
+    assert "REDACTED" in redact_secrets(f"Failed calling {secret} / sk-or-v1-abc123def456ghi789jkl")
+
+    assert store.delete_secret("groq") is True
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_EnvFallbackKey12345")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-envfallback12345")
+    assert store.get_secret("groq") == "gsk_EnvFallbackKey12345"
+    assert store.get_secret("openrouter") == "sk-or-v1-envfallback12345"
+
+
+def test_groq_and_openrouter_discovery_streaming_fallback_and_guard(tmp_path: Path, monkeypatch) -> None:
+    for env_key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(env_key, raising=False)
+
+    observed: dict[str, Any] = {
+        "last_body": None,
+        "rate_limited_once": False,
+        "calls": [],
+    }
+
+    class OpenAICompatHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def do_GET(self) -> None:
+            auth = self.headers.get("Authorization", "")
+            is_groq = auth == "Bearer gsk_valid_groq_key"
+            is_or = auth == "Bearer sk-or-v1-valid_or_key"
+            if self.path == "/models" and (is_groq or is_or):
+                models_payload = (
+                    {
+                        "data": [
+                            {"id": "llama-3.3-70b-versatile", "context_window": 131072, "active": True},
+                            {"id": "llama-3.1-8b-instant", "context_window": 131072, "active": True},
+                            {"id": "whisper-large-v3", "context_window": 1000, "active": True},
+                        ]
+                    }
+                    if is_groq
+                    else {
+                        "data": [
+                            {
+                                "id": "meta-llama/llama-3.3-70b-instruct:free",
+                                "name": "Llama 3.3 70B Free",
+                                "context_length": 131072,
+                                "pricing": {"prompt": "0", "completion": "0"},
+                            },
+                            {
+                                "id": "openai/gpt-4o",
+                                "name": "GPT-4o (Paid)",
+                                "context_length": 128000,
+                                "pricing": {"prompt": "0.000005", "completion": "0.000015"},
+                            },
+                        ]
+                    }
+                )
+                body = json.dumps(models_payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            err = json.dumps({"error": {"message": "Unauthorized"}}).encode("utf-8")
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(err)))
+            self.end_headers()
+            self.wfile.write(err)
+
+        def do_POST(self) -> None:
+            if self.path != "/chat/completions":
+                self.send_response(404)
+                self.end_headers()
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            observed["last_body"] = body
+            model = body.get("model", "")
+            observed["calls"].append(model)
+
+            if model == "llama-3.3-70b-versatile" and not observed["rate_limited_once"]:
+                observed["rate_limited_once"] = True
+                err = json.dumps({"error": {"message": "Groq 429 rate limit"}}).encode("utf-8")
+                self.send_response(429)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
+
+            chunks = [
+                {"choices": [{"delta": {"content": f"[{model}] Fast "}, "finish_reason": None}]},
+                {
+                    "choices": [{"delta": {"content": "multi-provider answer."}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18},
+                },
+            ]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for ch in chunks:
+                self.wfile.write(f"data: {json.dumps(ch)}\n\n".encode("utf-8"))
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), OpenAICompatHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        monkeypatch.setenv("BHAIAI_GROQ_BASE_URL", f"http://127.0.0.1:{port}")
+        monkeypatch.setenv("BHAIAI_OPENROUTER_BASE_URL", f"http://127.0.0.1:{port}")
+
+        app = create_app(data_dir=tmp_path)
+        with TestClient(app) as client:
+            assert client.post(
+                "/api/providers/groq/verify",
+                json={"api_key": "gsk_bad_key", "save": True},
+            ).json()["ok"] is False
+
+            verify_groq = client.post(
+                "/api/providers/groq/verify",
+                json={"api_key": "gsk_valid_groq_key", "save": True},
+            ).json()
+            assert verify_groq["ok"] is True
+            assert [m["id"] for m in verify_groq["models"]] == [
+                "llama-3.3-70b-versatile",
+                "llama-3.1-8b-instant",
+            ]
+
+            verify_or = client.post(
+                "/api/providers/openrouter/verify",
+                json={"api_key": "sk-or-v1-valid_or_key", "save": True},
+            ).json()
+            assert verify_or["ok"] is True
+            or_models = {m["id"]: m for m in verify_or["models"]}
+            assert or_models["meta-llama/llama-3.3-70b-instruct:free"]["available"] is True
+            assert or_models["openai/gpt-4o"]["available"] is False
+
+            # Upload image attachment and verify Groq forwards base64 data URI + falls back on 429
+            img_up = client.post(
+                "/api/uploads?filename=shot.png",
+                content=b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake",
+                headers={"Content-Type": "image/png"},
+            )
+            assert img_up.status_code == 200
+            att_id = img_up.json()["id"]
+
+            groq_stream = client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "groq",
+                    "model_id": "llama-3.3-70b-versatile",
+                    "messages": [{"role": "user", "content": "Inspect image", "attachment_ids": [att_id]}],
+                },
+            )
+            assert groq_stream.status_code == 200
+            events = _parse_sse(groq_stream.text)
+            assert any(ev == "notice" and "llama-3.1-8b-instant" in data["message"] for ev, data in events)
+            assert "".join(d["text"] for ev, d in events if ev == "delta") == "[llama-3.1-8b-instant] Fast multi-provider answer."
+            user_blocks = observed["last_body"]["messages"][1]["content"]
+            assert any(
+                isinstance(b, dict) and b.get("type") == "image_url" and b["image_url"]["url"].startswith("data:image/png;base64,")
+                for b in user_blocks
+            )
+
+            # Paid OpenRouter model blocked until approved; free OpenRouter model streams cleanly
+            paid_block = client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "openrouter",
+                    "model_id": "openai/gpt-4o",
+                    "messages": [{"role": "user", "content": "Hi"}],
+                },
+            )
+            assert any(
+                ev == "error" and data.get("code") == "PAID_MODEL_APPROVAL_REQUIRED"
+                for ev, data in _parse_sse(paid_block.text)
+            )
+
+            or_stream = client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "openrouter",
+                    "model_id": "meta-llama/llama-3.3-70b-instruct:free",
+                    "messages": [{"role": "user", "content": "Hi"}],
+                },
+            )
+            or_events = _parse_sse(or_stream.text)
+            assert "".join(d["text"] for ev, d in or_events if ev == "delta") == "[meta-llama/llama-3.3-70b-instruct:free] Fast multi-provider answer."
+
+            usage = client.get("/api/usage").json()
+            assert usage["total_tokens"] == 36
+            providers_seen = {row["provider_id"] for row in usage["by_model"]}
+            assert {"groq", "openrouter"} <= providers_seen
+
+            assert client.post("/api/providers/groq/test").json()["ok"] is True
+            assert client.delete("/api/providers/groq/key").json()["removed"] is True
+            assert client.delete("/api/providers/openrouter/key").json()["removed"] is True
+    finally:
+        server.shutdown()

@@ -395,14 +395,14 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         >
           <span className="flex items-center gap-2">
             <AlertCircle size={15} className="shrink-0 text-amber-300" />
-            <span>Google Gemini API key required to start chatting.</span>
+            <span>Add a Gemini, Groq, or OpenRouter API key to start chatting.</span>
           </span>
           <button
             type="button"
             onClick={onOpenAiSettings}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border border-amber-300/35 bg-amber-400/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-400/25"
           >
-            <Settings size={12} /> Configure Gemini Key
+            <Settings size={12} /> Configure AI Key
           </button>
         </div>
       )}
@@ -672,8 +672,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             mode === 'image'
               ? 'Describe the image you want to create (e.g. futuristic neon skyline at night)…'
               : hasReadyProvider
-                ? `Message ${currentModel?.display_name ?? 'Gemini'}, drop files, or speak…`
-                : 'Add your Google Gemini API key in Settings -> AI Models to start chatting…'
+                ? `Message ${currentModel?.display_name ?? 'bhaiAI'}, drop files, or speak…`
+                : 'Add your Gemini, Groq, or OpenRouter API key in Settings -> AI Models…'
           }
           className="w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:opacity-60"
           style={{ color: 'var(--dia-text-primary)', maxHeight: '210px' }}
@@ -963,20 +963,20 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   color: 'var(--dia-text-muted)',
                   fontFamily: 'var(--font-mono)',
                 }}
-                title="Switch Gemini model"
+                title="Switch Cloud AI model"
               >
                 <Bot size={12} style={{ color: 'var(--dia-accent)' }} />
                 <span className="max-w-[165px] truncate">
                   {currentModel?.display_name ??
                     (selectableModels.length > 0
-                      ? 'Select Gemini Model'
-                      : 'Gemini not configured')}
+                      ? 'Select AI Model'
+                      : 'AI key required')}
                 </span>
                 <ChevronDown size={11} />
               </button>
 
               {showModelPopover && selectableModels.length > 0 && (
-                <div className="dia-glass-panel absolute bottom-10 left-0 z-40 w-72 rounded-[var(--dia-radius-card)] p-1.5">
+                <div className="dia-glass-panel absolute bottom-10 left-0 z-40 w-80 rounded-[var(--dia-radius-card)] p-1.5">
                   <div className="max-h-60 space-y-0.5 overflow-y-auto">
                     {selectableModels.map((m) => (
                       <button
@@ -986,7 +986,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                           onChangeModel(m.provider_id, m.id);
                           setShowModelPopover(false);
                         }}
-                        className="flex w-full cursor-pointer items-center justify-between rounded-[var(--dia-radius-control)] px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--dia-radius-control)] px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
                         style={{
                           color:
                             m.id === modelId && m.provider_id === providerId
@@ -1002,6 +1002,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                             color: 'var(--dia-text-dim)',
                           }}
                         >
+                          {m.provider_name.replace(' API', '').replace('Google ', '')} ·{' '}
                           {m.is_free_tier ? 'Free' : 'Paid'}
                         </span>
                       </button>
@@ -1063,7 +1064,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                     ? 'Waiting for file upload to finish…'
                     : hasReadyProvider
                       ? 'Send message'
-                      : 'Configure Gemini API key first'
+                      : 'Configure Cloud AI key first'
                 }
                 className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35"
                 style={{ background: 'var(--dia-gradient-cta)' }}

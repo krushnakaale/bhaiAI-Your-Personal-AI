@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
-ProviderId = Literal["gemini"]
+ProviderId = Literal["gemini", "groq", "openrouter"]
 AttachmentKind = Literal["image", "pdf", "audio", "text"]
 AspectRatio = Literal["1:1", "16:9", "9:16", "4:3", "3:2"]
 ImageStylePreset = Literal["realistic", "cinematic", "portrait", "art", "3d", "logo"]
@@ -50,16 +50,20 @@ class ProvidersStatusResponse(BaseModel):
     has_ready_provider: bool
 
 
-class VerifyGeminiKeyRequest(BaseModel):
+class VerifyProviderKeyRequest(BaseModel):
     api_key: str = Field(min_length=8, max_length=512)
     save: bool = True
 
 
-class VerifyGeminiKeyResponse(BaseModel):
+class VerifyProviderKeyResponse(BaseModel):
     ok: bool
     saved: bool
     message: str
     models: list[LiveModelItem] = Field(default_factory=list)
+
+
+VerifyGeminiKeyRequest = VerifyProviderKeyRequest
+VerifyGeminiKeyResponse = VerifyProviderKeyResponse
 
 
 class ChatMessageInput(BaseModel):

@@ -19,7 +19,7 @@ def test_health_endpoint(tmp_path: Path) -> None:
     assert body["status"] == "ok"
     assert body["app"] == "bhaiAI"
     assert body["version"] == "0.1.0"
-    assert body["architecture"] == "cloud-gemini-primary"
+    assert body["architecture"] == "cloud-multi-provider"
 
 
 def test_settings_defaults_migration_and_persistence(tmp_path: Path) -> None:
@@ -65,8 +65,8 @@ def test_concurrent_initial_settings_access_does_not_fail(tmp_path: Path) -> Non
 
 
 def test_providers_status_reports_honest_cloud_state(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    for env_key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(env_key, raising=False)
     app = create_app(data_dir=tmp_path)
     with TestClient(app) as client:
         res = client.get("/api/providers/status")
@@ -75,10 +75,36 @@ def test_providers_status_reports_honest_cloud_state(tmp_path: Path, monkeypatch
     providers = {p["id"]: p for p in payload["providers"]}
     assert "ollama" not in providers
     assert providers["gemini"]["status"] == "not_configured"
-    assert providers["groq"]["status"] == "planned"
-    assert providers["openrouter"]["status"] == "planned"
+    assert providers["groq"]["status"] == "not_configured"
+    assert providers["openrouter"]["status"] == "not_configured"
     assert payload["has_ready_provider"] is False
     assert payload["models"] == []
+
+
+def test_access_token_gate_and_spa_static_serving(tmp_path: Path, monkeypatch) -> None:
+    static_dir = tmp_path / "dist"
+    (static_dir / "assets").mkdir(parents=True)
+    (static_dir / "index.html").write_text("<html><body>bhaiAI SPA</body></html>", encoding="utf-8")
+    (static_dir / "assets" / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+    monkeypatch.setenv("BHAIAI_STATIC_DIR", str(static_dir))
+    monkeypatch.setenv("BHAIAI_ACCESS_TOKEN", "secret-passcode-123")
+    monkeypatch.setenv("BHAIAI_CORS_ORIGINS", "https://bhaiai.vercel.app")
+
+    app = create_app(data_dir=tmp_path / "data")
+    with TestClient(app) as client:
+        # Health endpoint and SPA root stay reachable
+        assert client.get("/api/health").status_code == 200
+        spa_res = client.get("/")
+        assert spa_res.status_code == 200
+        assert "bhaiAI SPA" in spa_res.text
+        assert client.get("/assets/app.js").status_code == 200
+
+        # Protected API routes reject missing token and accept valid X-BhaiAI-Token
+        assert client.get("/api/settings").status_code == 401
+        ok_res = client.get("/api/settings", headers={"X-BhaiAI-Token": "secret-passcode-123"})
+        assert ok_res.status_code == 200
+        assert client.get("/api/unknown-route", headers={"X-BhaiAI-Token": "secret-passcode-123"}).status_code == 404
 
 
 def test_usage_reset_endpoint(tmp_path: Path) -> None:

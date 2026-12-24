@@ -22,10 +22,11 @@ from app.schemas.chat import (
     ImageGenerateRequest,
     ImageGenerateResponse,
     PollinationsStatusResponse,
+    ProviderId,
     ProvidersStatusResponse,
     UsageStatsResponse,
-    VerifyGeminiKeyRequest,
-    VerifyGeminiKeyResponse,
+    VerifyProviderKeyRequest,
+    VerifyProviderKeyResponse,
     VerifyPollinationsKeyRequest,
 )
 from app.schemas.settings import BhaiAISettings
@@ -40,9 +41,10 @@ from app.services.images import (
 from app.services.providers import (
     ActiveStreamRegistry,
     get_live_providers_status,
-    invalidate_gemini_cache,
-    probe_gemini,
+    invalidate_provider_cache,
+    probe_provider,
     stream_gemini_chat,
+    stream_openai_chat,
 )
 from app.services.settings_repo import SettingsRepository
 from app.services.uploads import UploadStore, UploadValidationError
@@ -79,7 +81,7 @@ def health(request: Request) -> dict[str, Any]:
         "version": APP_VERSION,
         "developer": DEVELOPER,
         "tagline": TAGLINE,
-        "architecture": "cloud-gemini-primary",
+        "architecture": "cloud-multi-provider",
         "runtime": {
             "python": sys.version.split()[0],
             "platform": platform.system(),
@@ -147,82 +149,22 @@ async def providers_status(request: Request) -> ProvidersStatusResponse:
     )
     selectable = [m for m in status_resp.models if m.available]
     if selectable and not settings.ai_models.default_model:
-        repo.patch({"ai_models": {"default_provider": "gemini", "default_model": selectable[0].id}})
+        repo.patch(
+            {
+                "ai_models": {
+                    "default_provider": selectable[0].provider_id,
+                    "default_model": selectable[0].id,
+                }
+            }
+        )
     return status_resp
 
 
-@router.post("/providers/gemini/verify", response_model=VerifyGeminiKeyResponse)
-async def verify_gemini(
-    request: Request,
-    payload: VerifyGeminiKeyRequest,
-) -> VerifyGeminiKeyResponse:
-    repo = _repo(request)
-    settings = repo.get()
-    status_item, models = await probe_gemini(
-        payload.api_key.strip(),
-        prefer_free_tier=settings.ai_models.prefer_free_tier,
-        allow_paid_models=settings.ai_models.allow_paid_models,
-        http_client=request.app.state.http_client,
-        use_cache=False,
-    )
-    if status_item.status != "ready":
-        return VerifyGeminiKeyResponse(
-            ok=False,
-            saved=False,
-            message=status_item.message,
-            models=[],
-        )
-
-    saved = False
-    if payload.save:
-        invalidate_gemini_cache()
-        invalidate_image_quota_cache()
-        _creds(request).set_secret("gemini", payload.api_key.strip())
-        saved = True
-        selectable = [m for m in models if m.available]
-        if selectable and not any(m.id == settings.ai_models.default_model for m in selectable):
-            repo.patch({"ai_models": {"default_provider": "gemini", "default_model": selectable[0].id}})
-
-    return VerifyGeminiKeyResponse(
-        ok=True,
-        saved=saved,
-        message=status_item.message,
-        models=models,
-    )
-
-
-@router.post("/providers/gemini/test", response_model=VerifyGeminiKeyResponse)
-async def test_saved_gemini(request: Request) -> VerifyGeminiKeyResponse:
-    api_key = _creds(request).get_secret("gemini")
-    if not api_key:
-        return VerifyGeminiKeyResponse(
-            ok=False,
-            saved=False,
-            message="No saved Gemini API key found. Paste and save a key first.",
-            models=[],
-        )
-    settings = _repo(request).get()
-    status_item, models = await probe_gemini(
-        api_key,
-        prefer_free_tier=settings.ai_models.prefer_free_tier,
-        allow_paid_models=settings.ai_models.allow_paid_models,
-        http_client=request.app.state.http_client,
-        use_cache=False,
-    )
-    return VerifyGeminiKeyResponse(
-        ok=status_item.status == "ready",
-        saved=True,
-        message=status_item.message,
-        models=models,
-    )
-
-
-@router.delete("/providers/gemini/key")
-def delete_gemini_key(request: Request) -> dict[str, bool]:
-    invalidate_gemini_cache()
-    invalidate_image_quota_cache()
-    removed = _creds(request).delete_secret("gemini")
-    return {"removed": removed}
+_PROVIDER_DISPLAY_NAMES: dict[str, str] = {
+    "gemini": "Google Gemini",
+    "groq": "Groq API",
+    "openrouter": "OpenRouter API",
+}
 
 
 @router.get("/providers/pollinations/status", response_model=PollinationsStatusResponse)
@@ -281,6 +223,96 @@ async def test_saved_pollinations(request: Request) -> PollinationsStatusRespons
 @router.delete("/providers/pollinations/key")
 def delete_pollinations_key(request: Request) -> dict[str, bool]:
     removed = _creds(request).delete_secret("pollinations")
+    return {"removed": removed}
+
+
+@router.post("/providers/{provider_id}/verify", response_model=VerifyProviderKeyResponse)
+async def verify_provider(
+    request: Request,
+    provider_id: ProviderId,
+    payload: VerifyProviderKeyRequest,
+) -> VerifyProviderKeyResponse:
+    repo = _repo(request)
+    settings = repo.get()
+    status_item, models = await probe_provider(
+        provider_id,
+        payload.api_key.strip(),
+        prefer_free_tier=settings.ai_models.prefer_free_tier,
+        allow_paid_models=settings.ai_models.allow_paid_models,
+        http_client=request.app.state.http_client,
+        use_cache=False,
+    )
+    if status_item.status != "ready":
+        return VerifyProviderKeyResponse(
+            ok=False,
+            saved=False,
+            message=status_item.message,
+            models=[],
+        )
+
+    saved = False
+    if payload.save:
+        invalidate_provider_cache(provider_id)
+        if provider_id == "gemini":
+            invalidate_image_quota_cache()
+        _creds(request).set_secret(provider_id, payload.api_key.strip())
+        saved = True
+        selectable = [m for m in models if m.available]
+        if selectable and not settings.ai_models.default_model:
+            repo.patch(
+                {
+                    "ai_models": {
+                        "default_provider": provider_id,
+                        "default_model": selectable[0].id,
+                    }
+                }
+            )
+
+    return VerifyProviderKeyResponse(
+        ok=True,
+        saved=saved,
+        message=status_item.message,
+        models=models,
+    )
+
+
+@router.post("/providers/{provider_id}/test", response_model=VerifyProviderKeyResponse)
+async def test_saved_provider(
+    request: Request,
+    provider_id: ProviderId,
+) -> VerifyProviderKeyResponse:
+    api_key = _creds(request).get_secret(provider_id)
+    label = _PROVIDER_DISPLAY_NAMES.get(provider_id, provider_id)
+    if not api_key:
+        return VerifyProviderKeyResponse(
+            ok=False,
+            saved=False,
+            message=f"No saved {label} key found. Paste and save a key first.",
+            models=[],
+        )
+    settings = _repo(request).get()
+    status_item, models = await probe_provider(
+        provider_id,
+        api_key,
+        prefer_free_tier=settings.ai_models.prefer_free_tier,
+        allow_paid_models=settings.ai_models.allow_paid_models,
+        http_client=request.app.state.http_client,
+        use_cache=False,
+    )
+    return VerifyProviderKeyResponse(
+        ok=status_item.status == "ready",
+        saved=True,
+        message=status_item.message,
+        models=models,
+    )
+
+
+@router.delete("/providers/{provider_id}/key")
+def delete_provider_key(request: Request, provider_id: ProviderId) -> dict[str, bool]:
+    invalidate_provider_cache(provider_id)
+    if provider_id == "gemini":
+        invalidate_image_quota_cache()
+    removed = _creds(request).delete_secret(provider_id)
     return {"removed": removed}
 
 
@@ -401,11 +433,13 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
         else settings.ai_models.timeout_sec
     )
 
-    api_key = credentials.get_secret("gemini")
+    provider_id: ProviderId = payload.provider_id
+    api_key = credentials.get_secret(provider_id)
     if not api_key:
+        label = _PROVIDER_DISPLAY_NAMES.get(provider_id, provider_id)
         raise HTTPException(
             status_code=400,
-            detail="No Gemini API key configured. Add and verify your key in Settings -> AI Models.",
+            detail=f"No {label} key configured. Add and verify your key in Settings -> AI Models.",
         )
 
     cancel_event = registry.register(req_id)
@@ -417,23 +451,38 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                 "start",
                 {
                     "request_id": req_id,
-                    "provider_id": "gemini",
+                    "provider_id": provider_id,
                     "model_id": active_model_id,
                 },
             )
 
-            upstream = stream_gemini_chat(
-                api_key=api_key,
-                model_id=payload.model_id,
-                messages=payload.messages,
-                settings=settings,
-                temperature=temperature,
-                timeout_sec=timeout_sec,
-                cancel_event=cancel_event,
-                response_style=payload.response_style,
-                upload_store=_uploads(request),
-                http_client=request.app.state.http_client,
-            )
+            if provider_id == "gemini":
+                upstream = stream_gemini_chat(
+                    api_key=api_key,
+                    model_id=payload.model_id,
+                    messages=payload.messages,
+                    settings=settings,
+                    temperature=temperature,
+                    timeout_sec=timeout_sec,
+                    cancel_event=cancel_event,
+                    response_style=payload.response_style,
+                    upload_store=_uploads(request),
+                    http_client=request.app.state.http_client,
+                )
+            else:
+                upstream = stream_openai_chat(
+                    provider_id=provider_id,
+                    api_key=api_key,
+                    model_id=payload.model_id,
+                    messages=payload.messages,
+                    settings=settings,
+                    temperature=temperature,
+                    timeout_sec=timeout_sec,
+                    cancel_event=cancel_event,
+                    response_style=payload.response_style,
+                    upload_store=_uploads(request),
+                    http_client=request.app.state.http_client,
+                )
 
             async for item in upstream:
                 if await request.is_disconnected():
@@ -448,7 +497,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                 if item.event == "done":
                     usage = data.get("usage") or {}
                     repo.record_usage(
-                        provider_id="gemini",
+                        provider_id=provider_id,
                         model_id=active_model_id,
                         prompt_tokens=int(usage.get("prompt_tokens") or 0),
                         completion_tokens=int(usage.get("completion_tokens") or 0),

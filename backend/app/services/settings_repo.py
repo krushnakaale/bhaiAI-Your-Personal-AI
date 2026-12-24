@@ -34,7 +34,8 @@ def _sanitize_legacy_payload(raw: dict[str, Any]) -> dict[str, Any]:
     ai_cfg = cleaned.get("ai_models")
     if isinstance(ai_cfg, dict):
         ai_cfg = dict(ai_cfg)
-        ai_cfg["default_provider"] = "gemini"
+        if ai_cfg.get("default_provider") not in ("gemini", "groq", "openrouter"):
+            ai_cfg["default_provider"] = "gemini"
         if ai_cfg.get("default_model") in ("qwen2.5-coder:3b", "gemini-2.5-flash", "gemini-2.5-flash-legacy"):
             ai_cfg["default_model"] = ""
         ai_cfg.pop("ollama_base_url", None)

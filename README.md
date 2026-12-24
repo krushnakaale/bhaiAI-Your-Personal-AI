@@ -6,12 +6,12 @@
 
 ### Your Personal AI. Your Development Partner.
 
-**A fast, local-first cloud AI assistant featuring real-time streaming chat, dynamic model discovery, conversation branching, encrypted credential storage, and customizable dark/light themes.**
+**A fast, personal cloud AI assistant featuring multi-provider streaming chat (Google Gemini, Groq, OpenRouter), AI Image Studio, voice & multimodal uploads, encrypted credential storage, and cloud deployment support.**
 
 [![Version](https://img.shields.io/badge/Version-v0.1.0-06B6D4?style=for-the-badge)](https://github.com/krushnakaale/bhaiAI-Your-Personal-AI)
 [![React](https://img.shields.io/badge/React-19-149ECA?style=for-the-badge&logo=react&logoColor=white)](https://react.dev/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Python_3.12-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Gemini](https://img.shields.io/badge/Cloud_AI-Google_Gemini-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white)](https://ai.google.dev/)
+[![Providers](https://img.shields.io/badge/Cloud_AI-Gemini_·_Groq_·_OpenRouter-4285F4?style=for-the-badge)](https://ai.google.dev/)
 [![MIT](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](LICENSE)
 
 **Built by Krushna Kale**
@@ -41,12 +41,13 @@
 
 ## Key Features
 
-### Cloud AI Chat & Streaming
-- **Google Gemini Integration:** Live dynamic model discovery via `/v1beta/models` (no hardcoded model lists).
-- **Real-Time SSE Streaming:** Token-by-token streaming output with live generation indicators.
+### Cloud AI Chat & Multi-Provider Streaming
+- **Multi-Provider Cloud AI:** Unified support for **Google Gemini API**, **Groq API**, and **OpenRouter API** with live dynamic model discovery and seamless mid-conversation provider switching.
+- **Multimodal Uploads & Voice Input:** Attach images, PDFs, code/text files, or audio clips (`+` menu, drag-and-drop, or `Ctrl+V` paste) and dictate prompts via English, Hindi, or Marathi voice search.
+- **AI Image Studio:** Natural language prompt detection + dedicated `Create image` mode supporting realistic/cinematic/portrait/art/3D/logo presets, HD resolution, and regenerable/tweakable prompts.
+- **Real-Time SSE Streaming:** Token-by-token streaming output with answer clarity modes (`Balanced`, `Direct`, `Step-by-Step`, `Technical`), **Stop** control, and inline retry recovery.
 - **Conversation Branching:** Edit any message and resend, or regenerate responses to switch cleanly between alternate response branches (`< 1/2 >`).
-- **Stream Control & Recovery:** Instant request cancellation (**Stop**), configurable request timeouts, and inline retry controls on connection errors.
-- **Rate-Limit & Free-Tier Protection:** Automatically prioritizes eligible free-tier models, supports optional rate-limit (`429`) fallback across free-tier models, and locks non-free-tier models unless explicitly enabled.
+- **Rate-Limit & Free-Tier Protection:** Automatically prioritizes free-tier models, supports rate-limit (`429`) fallback across free models, and locks paid/credit models unless explicitly approved.
 
 ### Rich Conversation Experience
 - **Markdown & Code Rendering:** Full GitHub-Flavored Markdown, syntax-highlighted code blocks (`highlight.js`) with one-click copy, tables, SVG charts, and KaTeX mathematical equations.
@@ -61,9 +62,9 @@
 
 ## Security & Privacy
 
-- **Encrypted API Key Storage:** API keys are stored encrypted per Windows user via **Windows DPAPI** (`CryptProtectData`) inside `%APPDATA%\bhaiAI\credentials.dpapi.json`.
-- **Zero Frontend Exposure:** Credentials never enter frontend state, `localStorage`, or logs, and secret substrings are redacted from error traces.
-- **Localhost Isolation:** The FastAPI backend binds strictly to `127.0.0.1` and persists non-secret preferences and token usage logs in local SQLite (`bhaiai.db`).
+- **Cross-Platform Encrypted Credential Vault:** API keys are stored encrypted via **Windows DPAPI** (`credentials.dpapi.json`) locally on Windows, or an HMAC-authenticated encrypted vault (`credentials.local.json`) on Linux/cloud hosts — plus optional read-only environment variable fallbacks.
+- **Zero Frontend Exposure:** Credentials never enter frontend state, `localStorage`, or logs, and secret substrings (`AIza...`, `gsk_...`, `sk-or-v1-...`, `pk_...`) are redacted from error traces.
+- **Optional Public Access Gate:** Set `BHAIAI_ACCESS_TOKEN` on hosted instances to require an `X-BhaiAI-Token` header on API requests.
 
 ---
 
@@ -82,10 +83,11 @@
 
 ```mermaid
 flowchart LR
-  UI["React + TypeScript UI (127.0.0.1:5173)"] <-->|"REST + SSE (/api)"| API["FastAPI Backend (127.0.0.1:8000)"]
-  API --> Sec["DPAPI Credential Vault"]
+  UI["React + TypeScript UI (Vite / Vercel)"] <-->|"REST + SSE (/api)"| API["FastAPI Backend (Local / Render / Docker)"]
+  API --> Sec["Encrypted Credential Vault"]
   API --> DB[("SQLite (Settings & Token Usage)")]
-  API <-->|"HTTPS SSE Stream"| Gemini["Google Gemini API"]
+  API <-->|"HTTPS SSE"| Providers["Google Gemini · Groq · OpenRouter"]
+  API <-->|"Image Gen"| Studio["Image Studio (Nano Banana / Pollinations)"]
 ```
 
 ```text
@@ -154,9 +156,19 @@ npm run dev
 
 ### First-Time Setup in the App
 1. Open **`http://127.0.0.1:5173/`**.
-2. Click **Configure Gemini Key** (or **Settings -> AI Models**).
-3. Paste your Google Gemini API key and click **Verify & Save**.
-4. Select an available Gemini model and start chatting.
+2. Click **Configure AI Key** (or **Settings -> AI Models**).
+3. Add and click **Verify & Save** for **Google Gemini**, **Groq API** (`gsk_...`), and/or **OpenRouter API** (`sk-or-v1-...`).
+4. Select any ready model in the header or composer and start chatting.
+
+---
+
+## Cloud Deployment (Vercel + Render / Docker)
+
+bhaiAI supports split cloud hosting (**Vercel** for the React frontend + **Render** / Docker for the FastAPI backend) as well as single-container Docker hosting:
+
+1. **Deploy Backend on Render:** Connect this repository and deploy using [`render.yaml`](./render.yaml) (root directory `backend`, start command `uvicorn app.main:create_app --factory --host 0.0.0.0 --port $PORT`, health check `/api/health`). Set `BHAIAI_CORS_ORIGINS` to your Vercel URL and optionally configure `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, or `BHAIAI_ACCESS_TOKEN`.
+2. **Deploy Frontend on Vercel:** Import this repo with root directory `frontend` (uses [`frontend/vercel.json`](./frontend/vercel.json)) and set `VITE_API_BASE` to your live Render backend URL (`https://your-service.onrender.com`).
+3. **Single Docker Container:** Build and run [`backend/Dockerfile`](./backend/Dockerfile) with `PORT=8000` (see [`backend/.env.example`](./backend/.env.example)).
 
 ---
 
@@ -167,10 +179,10 @@ npm run dev
 | `GET /api/health` | Backend status, runtime info, and active data directory |
 | `GET /api/settings` · `PATCH /api/settings` | Load or partially update persisted settings |
 | `POST /api/settings/reset` · `GET /api/settings/export` | Reset or download settings as JSON |
-| `GET /api/providers/status` | Live Gemini connectivity & dynamic model discovery |
-| `POST /api/providers/gemini/verify` | Verify a key live and save it via DPAPI |
-| `POST /api/providers/gemini/test` | Test connectivity using the stored encrypted key |
-| `DELETE /api/providers/gemini/key` | Delete the stored Gemini API key |
+| `GET /api/providers/status` | Live connectivity & model discovery across Gemini, Groq, and OpenRouter |
+| `POST /api/providers/{provider}/verify` | Verify a `gemini`, `groq`, or `openrouter` key live and save it securely |
+| `POST /api/providers/{provider}/test` | Test connectivity using the stored encrypted key |
+| `DELETE /api/providers/{provider}/key` | Delete the stored provider API key |
 | `POST /api/chat/stream` | Stream real-time SSE chat tokens with conversation context |
 | `POST /api/chat/cancel/{request_id}` | Cancel an active streaming response |
 | `GET /api/usage` · `POST /api/usage/reset` | Inspect or reset persisted SQLite token usage counters |

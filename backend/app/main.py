@@ -3,14 +3,25 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import hmac
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 import httpx
 
 from app.api.routes import router
-from app.config import APP_NAME, APP_VERSION, get_data_dir, get_db_path
+from app.config import (
+    APP_NAME,
+    APP_VERSION,
+    get_access_token,
+    get_cors_origins,
+    get_data_dir,
+    get_db_path,
+    get_static_dist_dir,
+)
 from app.db import create_db_session_factory
 from app.security.credentials import CredentialStore
 from app.services.providers import ActiveStreamRegistry
@@ -41,18 +52,51 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
 
+    @app.middleware("http")
+    async def optional_access_gate(request: Request, call_next):
+        expected_token = get_access_token()
+        if (
+            expected_token
+            and request.method != "OPTIONS"
+            and request.url.path.startswith("/api/")
+            and request.url.path != "/api/health"
+        ):
+            is_media_read = request.method == "GET" and request.url.path.startswith("/api/uploads/")
+            provided = request.headers.get("x-bhaiai-token") or request.query_params.get("token")
+            if not is_media_read and not (provided and hmac.compare_digest(provided, expected_token)):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Valid X-BhaiAI-Token header is required for this deployment."},
+                )
+        return await call_next(request)
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://127.0.0.1:5173",
-            "http://localhost:5173",
-            "http://127.0.0.1:4173",
-            "http://localhost:4173",
-        ],
+        allow_origins=get_cors_origins(),
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "X-BhaiAI-Token"],
     )
 
     app.include_router(router)
+
+    static_dir = get_static_dist_dir()
+    if static_dir is not None:
+        assets_dir = static_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        index_html = static_dir / "index.html"
+        static_root = static_dir.resolve()
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def serve_spa(full_path: str):
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="API endpoint not found")
+            if full_path:
+                candidate = (static_root / full_path).resolve()
+                if candidate.is_file() and candidate.is_relative_to(static_root):
+                    return FileResponse(candidate)
+            return FileResponse(index_html)
+
     return app

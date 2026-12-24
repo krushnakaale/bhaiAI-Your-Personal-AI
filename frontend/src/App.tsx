@@ -6,6 +6,7 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { TopNav } from '@/components/layout/TopNav';
 import { FeatureDrawers } from '@/components/modals/FeatureDrawers';
 import { SettingsModal } from '@/components/modals/SettingsModal';
+import type { ProviderId } from '@/types/bhaiai';
 import { getActiveMessagePath, useAppStore } from '@/state/useAppStore';
 import { applyDiaThemeToDocument, useSettingsStore } from '@/state/useSettingsStore';
 
@@ -128,7 +129,7 @@ export default function App() {
   const currentProviderId = activeConversation?.providerId ?? draftProviderId;
   const currentModelId = activeConversation?.modelId ?? draftModelId;
 
-  const handleModelSelection = (providerId: 'gemini', modelId: string) => {
+  const handleModelSelection = (providerId: ProviderId, modelId: string) => {
     setSelectedModel(providerId, modelId);
     void updateSettings({
       ai_models: { default_provider: providerId, default_model: modelId },
@@ -318,7 +319,7 @@ export default function App() {
               <div className="mx-auto w-full max-w-[48rem]">
                 {composerElement}
                 <p className="mt-2 text-center text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
-                  bhaiAI v0.1.0 · Cloud responses powered by Google Gemini.
+                  bhaiAI v0.1.0 · Cloud responses powered by Gemini, Groq & OpenRouter.
                 </p>
               </div>
             </div>

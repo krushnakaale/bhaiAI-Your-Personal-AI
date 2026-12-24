@@ -37,7 +37,7 @@ class AppearanceSettings(BaseModel):
 
 
 class AiModelsSettings(BaseModel):
-    default_provider: Literal["gemini"] = "gemini"
+    default_provider: Literal["gemini", "groq", "openrouter"] = "gemini"
     default_model: str = ""
     stream_responses: bool = True
     prefer_free_tier: bool = True
@@ -70,7 +70,7 @@ class AboutMetadata(BaseModel):
     version: str = APP_VERSION
     developer: str = DEVELOPER
     tagline: str = TAGLINE
-    architecture: str = "Cloud AI Architecture (Google Gemini primary)"
+    architecture: str = "Cloud AI Architecture (Gemini, Groq, OpenRouter)"
     theme_origin: str = "Extracted read-only from DIA (D:\\Dia-source-1.5.2)"
 
 

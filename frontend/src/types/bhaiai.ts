@@ -33,7 +33,7 @@ export type DiaAtmosphere =
   | 'gold'
   | 'rose';
 
-export type ProviderId = 'gemini';
+export type ProviderId = 'gemini' | 'groq' | 'openrouter';
 
 export type SettingsSectionId =
   | 'general'
@@ -60,7 +60,7 @@ export interface BhaiAISettings {
     font_size: 'sm' | 'md' | 'lg';
   };
   ai_models: {
-    default_provider: 'gemini';
+    default_provider: ProviderId;
     default_model: string;
     stream_responses: boolean;
     prefer_free_tier: boolean;
@@ -129,12 +129,14 @@ export interface ProvidersStatusResponse {
   has_ready_provider: boolean;
 }
 
-export interface VerifyGeminiKeyResponse {
+export interface VerifyProviderKeyResponse {
   ok: boolean;
   saved: boolean;
   message: string;
   models: LiveModelItem[];
 }
+
+export type VerifyGeminiKeyResponse = VerifyProviderKeyResponse;
 
 export interface ModelUsageSummary {
   provider_id: string;

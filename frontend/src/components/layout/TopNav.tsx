@@ -105,9 +105,9 @@ export const TopNav: React.FC<TopNavProps> = ({
 
   const selectableCount = providersStatus.models.filter((m) => m.available).length;
   const modelButtonLabel = checkingProviders
-    ? 'Checking Gemini models…'
+    ? 'Checking AI models…'
     : currentModel?.display_name ??
-      (selectableCount > 0 ? 'Select Gemini Model' : 'Configure Gemini');
+      (selectableCount > 0 ? 'Select AI Model' : 'Configure AI Provider');
 
   return (
     <header
@@ -219,7 +219,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                   }}
                 >
                   <p className="font-medium" style={{ color: 'var(--dia-text-primary)' }}>
-                    Google Gemini API key required
+                    Cloud AI API key required
                   </p>
                   <div className="space-y-1.5 text-[11px]" style={{ color: 'var(--dia-text-muted)' }}>
                     {providersStatus.providers.map((p) => (
@@ -238,7 +238,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                     className="w-full cursor-pointer rounded-[var(--dia-radius-control)] py-1.5 text-xs font-medium text-white"
                     style={{ background: 'var(--dia-gradient-cta)' }}
                   >
-                    Configure Gemini API Key
+                    Configure Cloud AI Key
                   </button>
                 </div>
               ) : (
@@ -285,7 +285,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                             className="mt-0.5 text-[10px]"
                             style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
                           >
-                            {model.details}
+                            {model.provider_name} · {model.details}
                           </div>
                         </div>
                         <span

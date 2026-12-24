@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: bhaiai-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:create_app --factory --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: BHAIAI_CORS_ORIGINS
+        sync: false
+      - key: BHAIAI_VAULT_SECRET
+        generateValue: true
+      - key: BHAIAI_ACCESS_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: POLLINATIONS_API_KEY
+        sync: false

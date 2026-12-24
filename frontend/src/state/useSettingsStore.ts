@@ -55,7 +55,7 @@ export const DEFAULT_SETTINGS: BhaiAISettings = {
     version: '0.1.0',
     developer: 'Krushna Kale',
     tagline: 'Your Personal AI. Your Development Partner.',
-    architecture: 'Cloud AI Architecture (Google Gemini primary)',
+    architecture: 'Cloud AI Architecture (Gemini, Groq, OpenRouter)',
     theme_origin: 'Extracted read-only from DIA (D:\\Dia-source-1.5.2)',
   },
 };

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
+import { resolveBackendUrl } from '@/services/api';
 import type {
   ChatAttachment,
   ImageAspectRatio,
@@ -99,7 +100,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           <span className="truncate text-xs font-medium">{previewImage.name}</span>
           <div className="flex items-center gap-2">
             <a
-              href={previewImage.url}
+              href={resolveBackendUrl(previewImage.url)}
               download={previewImage.name}
               className="inline-flex items-center gap-1 rounded-[var(--dia-radius-control)] border px-2.5 py-1 text-xs"
               style={{ borderColor: 'var(--dia-border)' }}
@@ -117,7 +118,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         </div>
         <img
-          src={previewImage.url}
+          src={resolveBackendUrl(previewImage.url)}
           alt={previewImage.name}
           className="max-h-[78vh] w-auto rounded-lg object-contain"
         />
@@ -225,7 +226,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                       title={`Preview ${att.name}`}
                     >
                       <img
-                        src={att.url}
+                        src={resolveBackendUrl(att.url)}
                         alt={att.name}
                         className="max-h-52 max-w-[240px] object-cover"
                       />
@@ -241,12 +242,17 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                     >
                       <FileAudio size={14} style={{ color: 'var(--dia-accent)' }} />
                       <span className="max-w-[140px] truncate">{att.name}</span>
-                      <audio controls preload="metadata" src={att.url} className="h-7 max-w-[180px]" />
+                      <audio
+                        controls
+                        preload="metadata"
+                        src={resolveBackendUrl(att.url)}
+                        className="h-7 max-w-[180px]"
+                      />
                     </div>
                   ) : (
                     <a
                       key={att.id}
-                      href={att.url}
+                      href={resolveBackendUrl(att.url)}
                       target="_blank"
                       rel="noreferrer"
                       download={att.name}
@@ -391,7 +397,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               style={{ color: 'var(--dia-text-muted)' }}
             >
               <Loader2 size={14} className="animate-spin" style={{ color: 'var(--dia-accent)' }} />
-              <span>Connecting to Gemini…</span>
+              <span>Generating response…</span>
             </div>
           )
         ) : (
@@ -415,7 +421,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                         title={`Preview ${att.name}`}
                       >
                         <img
-                          src={att.url}
+                          src={resolveBackendUrl(att.url)}
                           alt={att.name}
                           className="max-h-[380px] max-w-full object-contain"
                         />
@@ -473,7 +479,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                             </button>
                           )}
                           <a
-                            href={att.url}
+                            href={resolveBackendUrl(att.url)}
                             download={att.name}
                             className="inline-flex items-center gap-1 hover:underline"
                             style={{ color: 'var(--dia-accent-text)' }}

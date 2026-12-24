@@ -156,7 +156,10 @@ function loadPersistedConversations(): Conversation[] {
         pinned: Boolean(c.pinned),
         archived: Boolean(c.archived),
         temporary: false,
-        providerId: 'gemini' as const,
+        providerId:
+          c.providerId === 'groq' || c.providerId === 'openrouter'
+            ? c.providerId
+            : ('gemini' as const),
         modelId: c.modelId || '',
         nodes: c.nodes!,
         rootIds: c.rootIds!,
@@ -293,9 +296,16 @@ export const useAppStore = create<AppState>((set, get) => {
   const resolveSelectableModel = (
     models: LiveModelItem[],
     preferredId: string,
+    preferredProviderId?: ProviderId,
   ): LiveModelItem | null => {
     const selectable = models.filter((m) => m.available);
     if (selectable.length === 0) return null;
+    if (preferredProviderId) {
+      const exact = selectable.find(
+        (m) => m.id === preferredId && m.provider_id === preferredProviderId,
+      );
+      if (exact) return exact;
+    }
     return selectable.find((m) => m.id === preferredId) ?? selectable[0];
   };
 
@@ -519,9 +529,13 @@ export const useAppStore = create<AppState>((set, get) => {
         (c) => c.id === state.activeConversationId,
       );
       const currentModelId = activeConv ? activeConv.modelId : state.draftModelId;
+      const currentProviderId = activeConv ? activeConv.providerId : state.draftProviderId;
       const isLegacyFallbackNeeded =
         !activeConv && currentModelId === 'gemini-2.5-flash' && Boolean(preferredDefaultModel && preferredDefaultModel !== 'gemini-2.5-flash');
-      const exists = selectable.some((m) => m.id === currentModelId) && !isLegacyFallbackNeeded;
+      const exists =
+        selectable.some(
+          (m) => m.id === currentModelId && m.provider_id === currentProviderId,
+        ) && !isLegacyFallbackNeeded;
       if (!exists) {
         const chosen =
           selectable.find((m) => m.id === preferredDefaultModel) ?? selectable[0];
@@ -675,6 +689,7 @@ export const useAppStore = create<AppState>((set, get) => {
         resolveSelectableModel(
           availableModels,
           conversation?.modelId ?? state.draftModelId,
+          conversation?.providerId ?? state.draftProviderId,
         ) ??
         (isImageGeneration
           ? {
@@ -691,7 +706,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!chosenModel) {
         set({
           chatError:
-            'No Gemini model is ready. Add and verify your Google Gemini API key in Settings -> AI Models.',
+            'No Cloud AI model is ready. Add a Gemini, Groq, or OpenRouter API key in Settings -> AI Models.',
         });
         return;
       }
@@ -846,7 +861,7 @@ export const useAppStore = create<AppState>((set, get) => {
         assistantNode.generationMode === 'image' || parentUserNode.generationMode === 'image';
 
       const chosenModel =
-        resolveSelectableModel(availableModels, targetConv.modelId) ??
+        resolveSelectableModel(availableModels, targetConv.modelId, targetConv.providerId) ??
         (isImageRegen
           ? {
               id: targetConv.modelId || 'gemini-3.1-flash-lite-image',
@@ -861,7 +876,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!chosenModel) {
         set({
           chatError:
-            'No Gemini model is ready to regenerate. Check Settings -> AI Models.',
+            'No Cloud AI model is ready to regenerate. Check Settings -> AI Models.',
         });
         return;
       }
@@ -962,7 +977,7 @@ export const useAppStore = create<AppState>((set, get) => {
         detectImageGenerationIntent(trimmed, Boolean(existingOriginal.attachments?.length));
 
       const chosenModel =
-        resolveSelectableModel(availableModels, targetConv.modelId) ??
+        resolveSelectableModel(availableModels, targetConv.modelId, targetConv.providerId) ??
         (isImageGen
           ? {
               id: targetConv.modelId || 'gemini-3.1-flash-lite-image',
@@ -976,7 +991,7 @@ export const useAppStore = create<AppState>((set, get) => {
           : null);
       if (!chosenModel) {
         set({
-          chatError: 'No Gemini model is ready to resend. Check Settings -> AI Models.',
+          chatError: 'No Cloud AI model is ready to resend. Check Settings -> AI Models.',
         });
         return;
       }

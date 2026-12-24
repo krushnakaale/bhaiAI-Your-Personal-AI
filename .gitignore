@@ -1,5 +1,6 @@
 # Python / Backend
 backend/.venv/
+backend/.data/
 backend/__pycache__/
 backend/**/__pycache__/
 backend/.pytest_cache/
@@ -7,6 +8,8 @@ backend/.pytest_cache/
 *.db
 *.sqlite
 *.dpapi.json
+credentials.local.json
+.vault.key
 .env
 .env.*
 !.env.example

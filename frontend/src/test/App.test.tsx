@@ -27,10 +27,20 @@ const READY_GEMINI_STATUS: ProvidersStatusResponse = {
       id: 'groq',
       name: 'Groq API',
       locality: 'cloud',
+      configured: true,
+      reachable: true,
+      status: 'ready',
+      message: 'Connected to Groq API (1 selectable model(s); 1 total discovered).',
+      model_count: 1,
+    },
+    {
+      id: 'openrouter',
+      name: 'OpenRouter API',
+      locality: 'cloud',
       configured: false,
       reachable: false,
-      status: 'planned',
-      message: 'Secondary cloud provider unlocks after Gemini chat verification.',
+      status: 'not_configured',
+      message: 'No OpenRouter API key configured.',
       model_count: 0,
     },
   ],
@@ -44,6 +54,16 @@ const READY_GEMINI_STATUS: ProvidersStatusResponse = {
       is_free_tier: true,
       available: true,
       details: '1048k ctx · Free-tier eligible',
+    },
+    {
+      id: 'llama-3.3-70b-versatile',
+      display_name: 'Llama 3.3 70B Versatile',
+      provider_id: 'groq',
+      provider_name: 'Groq API',
+      context_window: 131_072,
+      is_free_tier: true,
+      available: true,
+      details: '131k ctx · Free-tier eligible',
     },
     {
       id: 'gemini-2.5-pro',
@@ -94,6 +114,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
             ...serverSettings,
             ...patch,
             general: { ...serverSettings.general, ...(patch.general ?? {}) },
+            ai_models: { ...serverSettings.ai_models, ...(patch.ai_models ?? {}) },
             personalization: {
               ...serverSettings.personalization,
               ...(patch.personalization ?? {}),
@@ -160,8 +181,12 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
         }
         if (url.endsWith('/api/chat/stream')) {
           const body = JSON.parse(String(init?.body ?? '{}')) as {
+            provider_id?: string;
+            model_id?: string;
             messages?: Array<{ role: string; content: string }>;
           };
+          const pid = body.provider_id ?? 'gemini';
+          const mid = body.model_id ?? 'gemini-2.5-flash';
           const lastUser = body.messages?.[body.messages.length - 1]?.content ?? '';
           return new Response(
             makeSseStream([
@@ -169,14 +194,14 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
                 event: 'start',
                 data: {
                   request_id: 'req_1',
-                  provider_id: 'gemini',
-                  model_id: 'gemini-2.5-flash',
+                  provider_id: pid,
+                  model_id: mid,
                 },
               },
               {
                 event: 'delta',
                 data: {
-                  text: `Gemini reply to **${lastUser}**\n\n\`\`\`python\nprint("ok")\n\`\`\``,
+                  text: `${pid === 'groq' ? 'Groq' : 'Gemini'} reply to **${lastUser}**\n\n\`\`\`python\nprint("ok")\n\`\`\``,
                 },
               },
               {
@@ -216,6 +241,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
         settingsSection: 'general',
         isGenerating: false,
         chatError: null,
+        composerDraftSeed: null,
       });
     });
   });
@@ -248,12 +274,14 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
 
     render(<App />);
     expect(
-      await screen.findByText(/Google Gemini API key required to start chatting/i),
+      await screen.findByText(/Add a Gemini, Groq, or OpenRouter API key to start chatting/i),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
 
-    await userEvent.click(screen.getByRole('button', { name: /Configure Gemini Key/i }));
+    await userEvent.click(screen.getByRole('button', { name: /Configure AI Key/i }));
     expect(screen.getByLabelText('Gemini API key')).toBeInTheDocument();
+    expect(screen.getByLabelText('Groq API key')).toBeInTheDocument();
+    expect(screen.getByLabelText('OpenRouter API key')).toBeInTheDocument();
     expect(screen.queryByLabelText(/Ollama/i)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close settings' }));
 
@@ -395,5 +423,23 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
       'Direct',
     );
     expect(useSettingsStore.getState().settings.personalization.tone_style).toBe('concise');
+  });
+
+  it('switches from Gemini to Groq within the same conversation seamlessly', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByTitle('Switch Cloud AI model'));
+    await user.click(await screen.findByRole('button', { name: /Llama 3\.3 70B Versatile/i }));
+
+    const input = screen.getByLabelText('Message bhaiAI');
+    await user.type(input, 'Compare Python and Rust');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+    expect(
+      await screen.findByText(/Groq reply to/i, {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    expect(useAppStore.getState().conversations[0].providerId).toBe('groq');
+    expect(useAppStore.getState().conversations[0].modelId).toBe('llama-3.3-70b-versatile');
   });
 });

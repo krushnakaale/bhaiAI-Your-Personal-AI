@@ -13,16 +13,35 @@ import type {
   TokenUsage,
   ToneStyle,
   UsageStatsResponse,
-  VerifyGeminiKeyResponse,
+  VerifyProviderKeyResponse,
 } from '@/types/bhaiai';
 
-const API_BASE = '/api';
+const BACKEND_ORIGIN = (
+  (import.meta.env.VITE_API_BASE as string | undefined) || ''
+).replace(/\/+$/, '');
+const API_BASE = BACKEND_ORIGIN ? `${BACKEND_ORIGIN}/api` : '/api';
+
+export function resolveBackendUrl(pathOrUrl: string): string {
+  if (!pathOrUrl) return pathOrUrl;
+  if (/^(https?:|data:|blob:)/i.test(pathOrUrl) || !BACKEND_ORIGIN) {
+    return pathOrUrl;
+  }
+  return `${BACKEND_ORIGIN}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
+}
+
+function authHeaders(): Record<string, string> {
+  const token =
+    ((import.meta.env.VITE_ACCESS_TOKEN as string | undefined) || '').trim() ||
+    (typeof window !== 'undefined' ? window.localStorage.getItem('bhaiai.access_token') || '' : '');
+  return token ? { 'X-BhaiAI-Token': token } : {};
+}
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...authHeaders(),
       ...(init?.headers ?? {}),
     },
   });
@@ -86,14 +105,30 @@ export const api = {
   getProvidersStatus: () =>
     requestJson<ProvidersStatusResponse>('/providers/status', { cache: 'no-store' }),
 
+  verifyProviderKey: (providerId: ProviderId, apiKey: string, save = true) =>
+    requestJson<VerifyProviderKeyResponse>(`/providers/${providerId}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ api_key: apiKey, save }),
+    }),
+
+  testSavedProvider: (providerId: ProviderId) =>
+    requestJson<VerifyProviderKeyResponse>(`/providers/${providerId}/test`, {
+      method: 'POST',
+    }),
+
+  deleteProviderKey: (providerId: ProviderId) =>
+    requestJson<{ removed: boolean }>(`/providers/${providerId}/key`, {
+      method: 'DELETE',
+    }),
+
   verifyGeminiKey: (apiKey: string, save = true) =>
-    requestJson<VerifyGeminiKeyResponse>('/providers/gemini/verify', {
+    requestJson<VerifyProviderKeyResponse>('/providers/gemini/verify', {
       method: 'POST',
       body: JSON.stringify({ api_key: apiKey, save }),
     }),
 
   testSavedGemini: () =>
-    requestJson<VerifyGeminiKeyResponse>('/providers/gemini/test', {
+    requestJson<VerifyProviderKeyResponse>('/providers/gemini/test', {
       method: 'POST',
     }),
 
@@ -132,6 +167,7 @@ export const api = {
         method: 'POST',
         headers: {
           'Content-Type': file.type || 'application/octet-stream',
+          ...authHeaders(),
         },
         body: file,
       },
@@ -202,7 +238,10 @@ export const api = {
   ): Promise<void> => {
     const response = await fetch(`${API_BASE}/chat/stream`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders(),
+      },
       body: JSON.stringify({
         request_id: params.requestId,
         provider_id: params.providerId,
