@@ -217,6 +217,8 @@ interface AppState {
   prefillComposer: (seed: Omit<ComposerDraftSeed, 'seq'>) => void;
 
   syncSelectionWithAvailableModels: (models: LiveModelItem[], preferredDefaultModel?: string) => void;
+  hydrateConversations: () => Promise<void>;
+  clearAllConversations: () => Promise<void>;
   startNewChat: (options?: {
     temporary?: boolean;
     providerId?: ProviderId;
@@ -309,6 +311,11 @@ export const useAppStore = create<AppState>((set, get) => {
     return selectable.find((m) => m.id === preferredId) ?? selectable[0];
   };
 
+  const syncConversationToBackend = (conv: Conversation | undefined | null) => {
+    if (!conv || conv.temporary) return;
+    void api.saveConversation(conv).catch(() => {});
+  };
+
   const runStreamIntoAssistantNode = async (params: {
     conversationId: string;
     assistantNodeId: string;
@@ -378,6 +385,9 @@ export const useAppStore = create<AppState>((set, get) => {
               status: finish_reason === 'cancelled' ? 'cancelled' : 'complete',
               usage: usage as TokenUsage | undefined,
             }));
+            syncConversationToBackend(
+              get().conversations.find((c) => c.id === params.conversationId),
+            );
             params.onUsageRecorded?.();
           },
           onError: (message) => {
@@ -386,6 +396,9 @@ export const useAppStore = create<AppState>((set, get) => {
               status: 'error',
               errorMessage: message,
             }));
+            syncConversationToBackend(
+              get().conversations.find((c) => c.id === params.conversationId),
+            );
             set({ chatError: message });
           },
         },
@@ -407,6 +420,9 @@ export const useAppStore = create<AppState>((set, get) => {
         }));
         set({ chatError: message });
       }
+      syncConversationToBackend(
+        get().conversations.find((c) => c.id === params.conversationId),
+      );
     } finally {
       if (activeRequestId === reqId) {
         activeAbortController = null;
@@ -465,6 +481,9 @@ export const useAppStore = create<AppState>((set, get) => {
         status: 'complete',
         usage: result.usage ?? undefined,
       }));
+      syncConversationToBackend(
+        get().conversations.find((c) => c.id === params.conversationId),
+      );
       params.onUsageRecorded?.();
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -482,6 +501,9 @@ export const useAppStore = create<AppState>((set, get) => {
         }));
         set({ chatError: message });
       }
+      syncConversationToBackend(
+        get().conversations.find((c) => c.id === params.conversationId),
+      );
     } finally {
       if (activeRequestId === reqId) {
         activeAbortController = null;
@@ -519,6 +541,29 @@ export const useAppStore = create<AppState>((set, get) => {
     clearChatError: () => set({ chatError: null }),
     prefillComposer: (seed) =>
       set({ composerDraftSeed: { ...seed, seq: Date.now() } }),
+
+    hydrateConversations: async () => {
+      try {
+        const localNonTemp = get().conversations.filter((c) => !c.temporary);
+        const res =
+          localNonTemp.length > 0
+            ? await api.syncConversations(localNonTemp)
+            : await api.listConversations();
+        const backendItems = Array.isArray(res.conversations) ? res.conversations : [];
+        const tempChats = get().conversations.filter((c) => c.temporary);
+        const merged = [...tempChats, ...backendItems];
+        savePersistedConversations(backendItems);
+        set({ conversations: merged });
+      } catch {
+        /* retain cached localStorage conversations when backend is offline */
+      }
+    },
+
+    clearAllConversations: async () => {
+      await api.clearAllConversations().catch(() => {});
+      savePersistedConversations([]);
+      set({ conversations: [], activeConversationId: null });
+    },
 
     syncSelectionWithAvailableModels: (models, preferredDefaultModel) => {
       const selectable = models.filter((m) => m.available);
@@ -596,6 +641,9 @@ export const useAppStore = create<AppState>((set, get) => {
             : c,
         );
         savePersistedConversations(updated);
+        syncConversationToBackend(
+          updated.find((c) => c.id === state.activeConversationId),
+        );
         return {
           conversations: updated,
           draftProviderId: providerId,
@@ -622,6 +670,7 @@ export const useAppStore = create<AppState>((set, get) => {
           c.id === id ? { ...c, title: clean, updatedAt: nowIso() } : c,
         );
         savePersistedConversations(updated);
+        syncConversationToBackend(updated.find((c) => c.id === id));
         return { conversations: updated };
       }),
 
@@ -631,6 +680,7 @@ export const useAppStore = create<AppState>((set, get) => {
           c.id === id ? { ...c, pinned: !c.pinned } : c,
         );
         savePersistedConversations(updated);
+        syncConversationToBackend(updated.find((c) => c.id === id));
         return { conversations: updated };
       }),
 
@@ -640,6 +690,7 @@ export const useAppStore = create<AppState>((set, get) => {
           c.id === id ? { ...c, archived: !c.archived } : c,
         );
         savePersistedConversations(updated);
+        syncConversationToBackend(updated.find((c) => c.id === id));
         return {
           conversations: updated,
           activeConversationId:
@@ -647,7 +698,8 @@ export const useAppStore = create<AppState>((set, get) => {
         };
       }),
 
-    deleteConversation: (id) =>
+    deleteConversation: (id) => {
+      void api.deleteConversation(id).catch(() => {});
       set((state) => {
         const updated = state.conversations.filter((c) => c.id !== id);
         savePersistedConversations(updated);
@@ -656,7 +708,8 @@ export const useAppStore = create<AppState>((set, get) => {
           activeConversationId:
             state.activeConversationId === id ? null : state.activeConversationId,
         };
-      }),
+      });
+    },
 
     sendMessage: async ({
       content,
@@ -1127,6 +1180,7 @@ export const useAppStore = create<AppState>((set, get) => {
         c.id === conversation.id ? conversation : c,
       );
       savePersistedConversations(updated);
+      syncConversationToBackend(conversation);
       set({ conversations: updated });
     },
 

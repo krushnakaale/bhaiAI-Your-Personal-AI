@@ -104,10 +104,54 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
   beforeEach(() => {
     window.localStorage.clear();
     let serverSettings = structuredClone(DEFAULT_SETTINGS);
+    let serverConversations: Array<{ id: string; updatedAt: string; [k: string]: unknown }> = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.endsWith('/api/conversations/sync') && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body ?? '{}')) as {
+            conversations?: Array<{ id: string; updatedAt: string; [k: string]: unknown }>;
+          };
+          for (const conv of body.conversations ?? []) {
+            const idx = serverConversations.findIndex((c) => c.id === conv.id);
+            if (idx === -1) serverConversations.push(conv);
+            else if (conv.updatedAt >= serverConversations[idx].updatedAt) {
+              serverConversations[idx] = conv;
+            }
+          }
+          return new Response(
+            JSON.stringify({ conversations: serverConversations, count: serverConversations.length }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/api/conversations/') && init?.method === 'PUT') {
+          const conv = JSON.parse(String(init.body ?? '{}')) as {
+            id: string;
+            updatedAt: string;
+            [k: string]: unknown;
+          };
+          const idx = serverConversations.findIndex((c) => c.id === conv.id);
+          if (idx === -1) serverConversations.unshift(conv);
+          else serverConversations[idx] = conv;
+          return new Response(JSON.stringify(conv), { status: 200 });
+        }
+        if (url.includes('/api/conversations/') && init?.method === 'DELETE') {
+          const targetId = url.split('/api/conversations/')[1];
+          serverConversations = serverConversations.filter((c) => c.id !== targetId);
+          return new Response(JSON.stringify({ deleted: true }), { status: 200 });
+        }
+        if (url.endsWith('/api/conversations') && init?.method === 'DELETE') {
+          const deleted_count = serverConversations.length;
+          serverConversations = [];
+          return new Response(JSON.stringify({ deleted_count }), { status: 200 });
+        }
+        if (url.endsWith('/api/conversations')) {
+          return new Response(
+            JSON.stringify({ conversations: serverConversations, count: serverConversations.length }),
+            { status: 200 },
+          );
+        }
         if (url.endsWith('/api/settings') && init?.method === 'PATCH') {
           const patch = JSON.parse(String(init.body));
           serverSettings = {
@@ -436,10 +480,17 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     await user.type(input, 'Compare Python and Rust');
     await user.click(screen.getByRole('button', { name: 'Send message' }));
 
-    expect(
-      await screen.findByText(/Groq reply to/i, {}, { timeout: 4000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Groq reply to/i, {}, { timeout: 4000 })).toBeInTheDocument();
     expect(useAppStore.getState().conversations[0].providerId).toBe('groq');
     expect(useAppStore.getState().conversations[0].modelId).toBe('llama-3.3-70b-versatile');
+
+    // Open Settings -> Data Management and verify SQLite chat count + two-step Clear All Chats
+    await user.click(screen.getByRole('button', { name: 'Open Profile and Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Data Management' }));
+    expect(screen.getByText(/1 conversation\(s\) currently stored/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Clear All Chats/i }));
+    await user.click(screen.getByRole('button', { name: /Confirm Clear/i }));
+    expect(await screen.findByText(/0 conversation\(s\) currently stored/i)).toBeInTheDocument();
+    expect(useAppStore.getState().conversations).toHaveLength(0);
   });
 });

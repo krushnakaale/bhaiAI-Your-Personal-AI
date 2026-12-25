@@ -1,6 +1,7 @@
 import type {
   BhaiAISettings,
   ChatAttachment,
+  Conversation,
   DeepPartial,
   HealthResponse,
   ImageAspectRatio,
@@ -101,6 +102,30 @@ export const api = {
   getUsageStats: () => requestJson<UsageStatsResponse>('/usage', { cache: 'no-store' }),
   resetUsageStats: () =>
     requestJson<UsageStatsResponse>('/usage/reset', { method: 'POST' }),
+
+  listConversations: () =>
+    requestJson<{ conversations: Conversation[]; count: number }>('/conversations', {
+      cache: 'no-store',
+    }),
+  syncConversations: (conversations: Conversation[]) =>
+    requestJson<{ conversations: Conversation[]; count: number }>('/conversations/sync', {
+      method: 'POST',
+      body: JSON.stringify({ conversations }),
+    }),
+  saveConversation: (conversation: Conversation) =>
+    requestJson<Conversation>(`/conversations/${encodeURIComponent(conversation.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(conversation),
+    }),
+  deleteConversation: (conversationId: string) =>
+    requestJson<{ deleted: boolean }>(
+      `/conversations/${encodeURIComponent(conversationId)}`,
+      { method: 'DELETE' },
+    ),
+  clearAllConversations: () =>
+    requestJson<{ deleted_count: number }>('/conversations', {
+      method: 'DELETE',
+    }),
 
   getProvidersStatus: () =>
     requestJson<ProvidersStatusResponse>('/providers/status', { cache: 'no-store' }),

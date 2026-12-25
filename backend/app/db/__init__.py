@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import DateTime, Integer, String, Text, create_engine
+from sqlalchemy import Boolean, DateTime, Integer, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.config import get_db_path
@@ -47,6 +47,21 @@ class UsageRecord(Base):
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+
+
+class ConversationRecord(Base):
+    """Persisted non-temporary conversation tree stored in SQLite."""
+
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), default="New Chat", nullable=False)
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    provider_id: Mapped[str] = mapped_column(String(32), default="gemini", nullable=False)
+    model_id: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 def create_db_session_factory(db_path: Path | None = None) -> sessionmaker[Session]:

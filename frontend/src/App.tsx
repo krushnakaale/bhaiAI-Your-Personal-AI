@@ -48,6 +48,8 @@ export default function App() {
     clearChatError,
     prefillComposer,
     syncSelectionWithAvailableModels,
+    hydrateConversations,
+    clearAllConversations,
     startNewChat,
     selectConversation,
     setSelectedModel,
@@ -65,7 +67,8 @@ export default function App() {
 
   useEffect(() => {
     void hydrate();
-  }, [hydrate]);
+    void hydrateConversations();
+  }, [hydrate, hydrateConversations]);
 
   useEffect(() => {
     syncSelectionWithAvailableModels(
@@ -334,6 +337,7 @@ export default function App() {
           providersStatus={providersStatus}
           pollinationsStatus={pollinationsStatus}
           usageStats={usageStats}
+          persistedChatCount={conversations.filter((c) => !c.temporary).length}
           backendOnline={backendOnline}
           syncError={syncError}
           onClose={closeDrawer}
@@ -342,6 +346,7 @@ export default function App() {
           onRefreshProviders={refreshProviders}
           onRefreshPollinations={refreshPollinations}
           onResetUsage={resetUsage}
+          onClearChats={clearAllConversations}
         />
       )}
 

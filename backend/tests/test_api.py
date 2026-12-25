@@ -114,3 +114,73 @@ def test_usage_reset_endpoint(tmp_path: Path) -> None:
         assert initial["total_tokens"] == 0
         reset = client.post("/api/usage/reset").json()
         assert reset["total_tokens"] == 0
+
+
+def test_sqlite_conversation_persistence_sync_and_temporary_guard(tmp_path: Path) -> None:
+    conv_a = {
+        "id": "conv_alpha",
+        "title": "FastAPI Architecture",
+        "createdAt": "2026-12-25T10:00:00.000Z",
+        "updatedAt": "2026-12-25T10:05:00.000Z",
+        "pinned": False,
+        "archived": False,
+        "temporary": False,
+        "providerId": "gemini",
+        "modelId": "gemini-3.1-flash-lite",
+        "nodes": {
+            "msg_1": {
+                "id": "msg_1",
+                "parentId": None,
+                "role": "user",
+                "content": "Design modular API",
+                "createdAt": "2026-12-25T10:00:00.000Z",
+                "childrenIds": [],
+                "activeChildIndex": 0,
+            }
+        },
+        "rootIds": ["msg_1"],
+        "activeRootIndex": 0,
+    }
+    conv_pinned = {
+        "id": "conv_pinned",
+        "title": "Pinned Groq Benchmark",
+        "createdAt": "2026-12-25T09:00:00.000Z",
+        "updatedAt": "2026-12-25T09:30:00.000Z",
+        "pinned": True,
+        "archived": False,
+        "temporary": False,
+        "providerId": "groq",
+        "modelId": "llama-3.3-70b-versatile",
+        "nodes": {},
+        "rootIds": [],
+        "activeRootIndex": 0,
+    }
+    conv_temp = {**conv_a, "id": "conv_temp", "temporary": True}
+
+    app_one = create_app(data_dir=tmp_path)
+    with TestClient(app_one) as client:
+        assert client.get("/api/conversations").json() == {"conversations": [], "count": 0}
+        assert client.put("/api/conversations/conv_temp", json=conv_temp).status_code == 400
+        assert client.put("/api/conversations/conv_alpha", json=conv_a).status_code == 200
+
+        synced = client.post(
+            "/api/conversations/sync",
+            json={"conversations": [conv_pinned, conv_temp]},
+        )
+        assert synced.status_code == 200
+        data = synced.json()
+        assert data["count"] == 2
+        # Pinned conversation sorts before unpinned even if updatedAt is older
+        assert [c["id"] for c in data["conversations"]] == ["conv_pinned", "conv_alpha"]
+
+    # Restart app on the same SQLite directory and verify persistence + deletes
+    app_two = create_app(data_dir=tmp_path)
+    with TestClient(app_two) as client:
+        loaded = client.get("/api/conversations").json()
+        assert loaded["count"] == 2
+        assert loaded["conversations"][0]["title"] == "Pinned Groq Benchmark"
+
+        assert client.delete("/api/conversations/conv_pinned").json() == {"deleted": True}
+        assert client.get("/api/conversations").json()["count"] == 1
+        assert client.delete("/api/conversations").json() == {"deleted_count": 1}
+        assert client.get("/api/conversations").json()["count"] == 0

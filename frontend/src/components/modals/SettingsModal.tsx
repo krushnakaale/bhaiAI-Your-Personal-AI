@@ -38,6 +38,7 @@ interface SettingsModalProps {
   providersStatus: ProvidersStatusResponse;
   pollinationsStatus?: PollinationsStatusResponse;
   usageStats: UsageStatsResponse | null;
+  persistedChatCount?: number;
   backendOnline: boolean;
   syncError: string | null;
   onClose: () => void;
@@ -46,6 +47,7 @@ interface SettingsModalProps {
   onRefreshProviders: () => Promise<ProvidersStatusResponse>;
   onRefreshPollinations?: () => Promise<PollinationsStatusResponse>;
   onResetUsage: () => Promise<void>;
+  onClearChats?: () => Promise<void>;
 }
 
 const SECTIONS: Array<{
@@ -383,6 +385,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   providersStatus,
   pollinationsStatus,
   usageStats,
+  persistedChatCount = 0,
   backendOnline,
   syncError,
   onClose,
@@ -391,8 +394,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRefreshProviders,
   onRefreshPollinations,
   onResetUsage,
+  onClearChats,
 }) => {
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
+  const [confirmClearChats, setConfirmClearChats] = useState(false);
 
   const [pollKeyInput, setPollKeyInput] = useState('');
   const [pollBusy, setPollBusy] = useState(false);
@@ -1056,27 +1061,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {section === 'data_management' && (
-              <Group title="Settings Management">
-                <Row label="Export settings JSON">
-                  <button
-                    type="button"
-                    onClick={exportSettingsFile}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-3 py-1.5 text-xs"
-                    style={{ borderColor: 'var(--dia-border)' }}
+              <div className="space-y-5">
+                <Group
+                  title="Conversation History (SQLite)"
+                  hint="Non-temporary conversations sync cleanly to backend SQLite storage."
+                >
+                  <Row
+                    label="Saved conversations"
+                    description={`${persistedChatCount} conversation(s) currently stored`}
                   >
-                    <Download size={13} /> Export
-                  </button>
-                </Row>
-                <Row label="Reset settings to defaults">
-                  <button
-                    type="button"
-                    onClick={() => void onReset()}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-400"
-                  >
-                    <RotateCcw size={13} /> Reset
-                  </button>
-                </Row>
-              </Group>
+                    {onClearChats && (
+                      confirmClearChats ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearChats(false)}
+                            className="cursor-pointer rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs"
+                            style={{ borderColor: 'var(--dia-border)' }}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onClearChats();
+                              setConfirmClearChats(false);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border border-rose-500/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-200"
+                          >
+                            <Trash2 size={13} /> Confirm Clear
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={persistedChatCount === 0}
+                          onClick={() => setConfirmClearChats(true)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 disabled:opacity-40"
+                        >
+                          <Trash2 size={13} /> Clear All Chats
+                        </button>
+                      )
+                    )}
+                  </Row>
+                </Group>
+
+                <Group title="Settings Management">
+                  <Row label="Export settings JSON">
+                    <button
+                      type="button"
+                      onClick={exportSettingsFile}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-3 py-1.5 text-xs"
+                      style={{ borderColor: 'var(--dia-border)' }}
+                    >
+                      <Download size={13} /> Export
+                    </button>
+                  </Row>
+                  <Row label="Reset settings to defaults">
+                    <button
+                      type="button"
+                      onClick={() => void onReset()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-400"
+                    >
+                      <RotateCcw size={13} /> Reset
+                    </button>
+                  </Row>
+                </Group>
+              </div>
             )}
 
             {section === 'about' && (

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Literal
-from pydantic import BaseModel, Field, model_validator
+from typing import Any, Literal
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ProviderId = Literal["gemini", "groq", "openrouter"]
 AttachmentKind = Literal["image", "pdf", "audio", "text"]
@@ -149,3 +149,29 @@ class PollinationsStatusResponse(BaseModel):
     saved: bool = False
     message: str
     models: list[PollinationsImageModelItem] = Field(default_factory=list)
+
+
+class ConversationPayload(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str = Field(min_length=1, max_length=64)
+    title: str = Field(default="New Chat", max_length=200)
+    createdAt: str = Field(min_length=1, max_length=64)
+    updatedAt: str = Field(min_length=1, max_length=64)
+    pinned: bool = False
+    archived: bool = False
+    temporary: bool = False
+    providerId: ProviderId = "gemini"
+    modelId: str = Field(default="", max_length=200)
+    nodes: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    rootIds: list[str] = Field(default_factory=list)
+    activeRootIndex: int = 0
+
+
+class ConversationsSyncRequest(BaseModel):
+    conversations: list[ConversationPayload] = Field(default_factory=list, max_length=500)
+
+
+class ConversationsListResponse(BaseModel):
+    conversations: list[ConversationPayload] = Field(default_factory=list)
+    count: int = 0

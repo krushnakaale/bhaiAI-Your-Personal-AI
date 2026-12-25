@@ -19,6 +19,9 @@ from app.config import APP_NAME, APP_VERSION, DEVELOPER, TAGLINE
 from app.schemas.chat import (
     AttachmentItem,
     ChatStreamRequest,
+    ConversationPayload,
+    ConversationsListResponse,
+    ConversationsSyncRequest,
     ImageGenerateRequest,
     ImageGenerateResponse,
     PollinationsStatusResponse,
@@ -31,6 +34,7 @@ from app.schemas.chat import (
 )
 from app.schemas.settings import BhaiAISettings
 from app.security.credentials import CredentialStore
+from app.services.conversations_repo import ConversationsRepository
 from app.services.images import (
     POLLINATIONS_STUDIO_MODELS,
     ImageGenerationError,
@@ -66,6 +70,10 @@ def _streams(request: Request) -> ActiveStreamRegistry:
 
 def _uploads(request: Request) -> UploadStore:
     return request.app.state.uploads
+
+
+def _conversations(request: Request) -> ConversationsRepository:
+    return request.app.state.conversations_repo
 
 
 def _sse_line(event: str, payload: dict[str, Any]) -> str:
@@ -136,6 +144,46 @@ def reset_usage(request: Request) -> UsageStatsResponse:
     repo.reset_usage_stats()
     settings = repo.get()
     return repo.get_usage_stats(settings.ai_models.monthly_token_limit)
+
+
+@router.get("/conversations", response_model=ConversationsListResponse)
+def list_conversations(request: Request) -> ConversationsListResponse:
+    items = _conversations(request).list_all()
+    return ConversationsListResponse(conversations=items, count=len(items))
+
+
+@router.post("/conversations/sync", response_model=ConversationsListResponse)
+def sync_conversations(
+    request: Request,
+    payload: ConversationsSyncRequest,
+) -> ConversationsListResponse:
+    items = _conversations(request).sync_batch(payload.conversations)
+    return ConversationsListResponse(conversations=items, count=len(items))
+
+
+@router.put("/conversations/{conversation_id}", response_model=ConversationPayload)
+def save_conversation(
+    request: Request,
+    conversation_id: str,
+    payload: ConversationPayload,
+) -> ConversationPayload:
+    if payload.id != conversation_id:
+        raise HTTPException(status_code=400, detail="Conversation ID mismatch.")
+    if payload.temporary:
+        raise HTTPException(status_code=400, detail="Temporary conversations are not persisted.")
+    return _conversations(request).upsert(payload)
+
+
+@router.delete("/conversations/{conversation_id}")
+def delete_conversation_record(request: Request, conversation_id: str) -> dict[str, bool]:
+    deleted = _conversations(request).delete(conversation_id)
+    return {"deleted": deleted}
+
+
+@router.delete("/conversations")
+def clear_conversations(request: Request) -> dict[str, int]:
+    deleted_count = _conversations(request).clear_all()
+    return {"deleted_count": deleted_count}
 
 
 @router.get("/providers/status", response_model=ProvidersStatusResponse)

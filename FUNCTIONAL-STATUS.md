@@ -1,7 +1,7 @@
 # bhaiAI — Functional Status (Single Source of Truth)
 
-**Last Updated:** 2026-12-24  
-**Current Active Milestone:** **Multi-Provider Cloud AI (Gemini · Groq · OpenRouter) + Cloud Deployment Readiness**  
+**Last Updated:** 2026-12-25  
+**Current Active Milestone:** **Multi-Provider Cloud AI + SQLite Conversation Persistence + Cloud Deployment**  
 **Architecture Constraint:** Cloud-based AI only (Ollama & local model downloads removed).
 
 ---
@@ -15,6 +15,7 @@
 | **OpenRouter API** | Multi-Model Cloud Router | **Implemented & Tested** | Dynamic `/models` discovery with free-tier (`:free` / zero-cost pricing) detection, paid-model approval guard, SSE streaming, `429` fallback, Stop & SQLite token tracking. |
 | **Image Studio** | Visual Generation | **Implemented & Tested** | Natural image intent detection + `Create image` mode, Gemini Prompt Director (multi-language enhancement), Nano Banana + Pollinations Studio / Free Classic fallback, aspect ratio & HD controls, gallery preview, Regenerate & Tweak. |
 | **Deployment & Cross-Platform Vault** | Cloud Hosting Support | **Implemented & Tested** | Windows DPAPI + Linux HMAC-encrypted credential vault (`credentials.local.json`), env fallbacks (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`), configurable `BHAIAI_CORS_ORIGINS`, `VITE_API_BASE` origin resolver, optional `BHAIAI_ACCESS_TOKEN`, SPA static serving, `render.yaml`, `backend/Dockerfile`, and `frontend/vercel.json`. |
+| **SQLite Conversation Sync** | Backend History & Migration | **Implemented & Tested** | Non-temporary conversation trees persisted in backend SQLite (`conversations` table) via `GET/DELETE /api/conversations`, `POST /api/conversations/sync`, and `PUT/DELETE /api/conversations/{id}` with `localStorage` offline cache migration and Data Management clear control. |
 
 ---
 

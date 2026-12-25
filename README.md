@@ -51,7 +51,7 @@
 
 ### Rich Conversation Experience
 - **Markdown & Code Rendering:** Full GitHub-Flavored Markdown, syntax-highlighted code blocks (`highlight.js`) with one-click copy, tables, SVG charts, and KaTeX mathematical equations.
-- **Conversation Management:** New chat, search across active and archived chats (`Ctrl+K`), pin, rename, archive, delete, temporary (unpersisted) chat mode, and export to `.md` or `.json`.
+- **Conversation Management & SQLite Sync:** New chat, backend SQLite conversation tree persistence with automatic `localStorage` migration, search across active and archived chats (`Ctrl+K`), pin, rename, archive, delete, temporary chat mode, bulk clear in Data Management, and export to `.md` or `.json`.
 - **Personalization & Custom Instructions:** Persistent user profile, tone preferences, and custom instructions injected into the system prompt.
 
 ### Themes & Customization
@@ -186,6 +186,9 @@ bhaiAI supports split cloud hosting (**Vercel** for the React frontend + **Rende
 | `POST /api/chat/stream` | Stream real-time SSE chat tokens with conversation context |
 | `POST /api/chat/cancel/{request_id}` | Cancel an active streaming response |
 | `GET /api/usage` · `POST /api/usage/reset` | Inspect or reset persisted SQLite token usage counters |
+| `GET /api/conversations` · `POST /api/conversations/sync` | List persisted SQLite conversations or migrate local browser history |
+| `PUT /api/conversations/{id}` · `DELETE /api/conversations/{id}` | Save, update, or delete a persisted conversation tree |
+| `DELETE /api/conversations` | Clear all persisted SQLite conversations |
 
 ---
 
@@ -207,9 +210,8 @@ npm run build
 
 ## Roadmap
 
-- **Secondary Cloud Providers:** Groq API and OpenRouter API integration following live Gemini verification.
-- **Backend Conversation Sync:** SQLite persistence for full conversation trees and search.
 - **Project Assistant & Tools:** Authorized workspace inspection, code planning, and diff-based approvals.
+- **Desktop Packaging:** Native Windows installer packaging via Tauri.
 
 ---
 
