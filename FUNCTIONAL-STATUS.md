@@ -1,7 +1,7 @@
 # bhaiAI — Functional Status (Single Source of Truth)
 
-**Last Updated:** 2026-12-25  
-**Current Active Milestone:** **Multi-Provider Cloud AI + SQLite Conversation Persistence + Cloud Deployment**  
+**Last Updated:** 2026-12-26  
+**Current Active Milestone:** **Personal Memory System + Voice Read-Aloud TTS + Multi-Provider Cloud AI**  
 **Architecture Constraint:** Cloud-based AI only (Ollama & local model downloads removed).
 
 ---
@@ -16,6 +16,8 @@
 | **Image Studio** | Visual Generation | **Implemented & Tested** | Natural image intent detection + `Create image` mode, Gemini Prompt Director (multi-language enhancement), Nano Banana + Pollinations Studio / Free Classic fallback, aspect ratio & HD controls, gallery preview, Regenerate & Tweak. |
 | **Deployment & Cross-Platform Vault** | Cloud Hosting Support | **Implemented & Tested** | Windows DPAPI + Linux HMAC-encrypted credential vault (`credentials.local.json`), env fallbacks (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`), configurable `BHAIAI_CORS_ORIGINS`, `VITE_API_BASE` origin resolver, optional `BHAIAI_ACCESS_TOKEN`, SPA static serving, `render.yaml`, `backend/Dockerfile`, and `frontend/vercel.json`. |
 | **SQLite Conversation Sync** | Backend History & Migration | **Implemented & Tested** | Non-temporary conversation trees persisted in backend SQLite (`conversations` table) via `GET/DELETE /api/conversations`, `POST /api/conversations/sync`, and `PUT/DELETE /api/conversations/{id}` with `localStorage` offline cache migration and Data Management clear control. |
+| **Personal Memory System** | Persistent Memory & Retrieval | **Implemented & Tested** | SQLite `memories` table with sensitive-credential blocking, pinned + keyword-ranked context retrieval injected across Gemini/Groq/OpenRouter system prompts, `/remember <fact>` chat command, 1-click Save-to-Memory message actions, and Settings **Personal Memory** CRUD/export UI. |
+| **Voice Assistant (STT + TTS)** | Multilingual Speech I/O | **Implemented & Tested** | English (`en-IN`/`en-US`), Hindi (`hi-IN`), and Marathi (`mr-IN`) voice dictation/search plus interruptible Markdown-cleaned Text-to-Speech **Listen / Stop** read-aloud on assistant messages. |
 
 ---
 

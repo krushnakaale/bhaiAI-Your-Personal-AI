@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  Brain,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +14,8 @@ import {
   Pencil,
   RotateCcw,
   Settings,
+  Volume2,
+  VolumeX,
   Wand2,
   X,
 } from 'lucide-react';
@@ -38,7 +41,11 @@ interface MessageItemProps {
   branchInfo: { index: number; total: number } | null;
   showTokenBadges: boolean;
   isGenerating: boolean;
+  ttsSupported?: boolean;
+  isSpeaking?: boolean;
   onCopy: (content: string) => void;
+  onToggleSpeak?: (nodeId: string, content: string) => void;
+  onSaveMemory?: (content: string, role: 'user' | 'assistant') => Promise<void>;
   onEditAndResend: (nodeId: string, newContent: string) => void;
   onSwitchBranch: (nodeId: string, dir: -1 | 1) => void;
   onRegenerate: (nodeId: string) => void;
@@ -56,7 +63,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   branchInfo,
   showTokenBadges,
   isGenerating,
+  ttsSupported = false,
+  isSpeaking = false,
   onCopy,
+  onToggleSpeak,
+  onSaveMemory,
   onEditAndResend,
   onSwitchBranch,
   onRegenerate,
@@ -65,11 +76,23 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 }) => {
   const isUser = node.role === 'user';
   const [copied, setCopied] = useState(false);
+  const [memorySaved, setMemorySaved] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(node.content);
   const [previewImage, setPreviewImage] = useState<ChatAttachment | null>(null);
   const [showEnhancedPrompt, setShowEnhancedPrompt] = useState(false);
   const hasAttachments = (node.attachments?.length ?? 0) > 0;
+
+  const handleSaveToMemory = async () => {
+    if (!onSaveMemory || !node.content.trim()) return;
+    try {
+      await onSaveMemory(node.content.trim(), node.role);
+      setMemorySaved(true);
+      window.setTimeout(() => setMemorySaved(false), 1800);
+    } catch {
+      /* errors surfaced by caller */
+    }
+  };
 
   const handleCopy = () => {
     onCopy(node.content);
@@ -299,6 +322,19 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}
           </button>
+
+          {onSaveMemory && node.content.trim().length > 1 && (
+            <button
+              type="button"
+              onClick={() => void handleSaveToMemory()}
+              title={memorySaved ? 'Saved to Personal Memory' : 'Save to Personal Memory'}
+              aria-label="Save message to memory"
+              className="cursor-pointer rounded-md p-1.5 transition hover:bg-white/5"
+              style={{ color: memorySaved ? 'var(--dia-accent)' : 'var(--dia-text-muted)' }}
+            >
+              {memorySaved ? <Check size={14} /> : <Brain size={14} />}
+            </button>
+          )}
 
           {!editing && (
             <button
@@ -567,6 +603,34 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               >
                 {copied ? <Check size={13} /> : <Copy size={13} />}
                 <span className="text-[11px]">{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+            )}
+
+            {ttsSupported && onToggleSpeak && node.content && (
+              <button
+                type="button"
+                onClick={() => onToggleSpeak(node.id, node.content)}
+                title={isSpeaking ? 'Stop reading aloud' : 'Read response aloud'}
+                aria-label={isSpeaking ? 'Stop reading aloud' : 'Read response aloud'}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs transition hover:bg-white/5"
+                style={{ color: isSpeaking ? 'var(--dia-accent)' : 'var(--dia-text-muted)' }}
+              >
+                {isSpeaking ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                <span className="text-[11px]">{isSpeaking ? 'Stop' : 'Listen'}</span>
+              </button>
+            )}
+
+            {onSaveMemory && node.content.trim().length > 1 && (
+              <button
+                type="button"
+                onClick={() => void handleSaveToMemory()}
+                title={memorySaved ? 'Saved to Personal Memory' : 'Save to Personal Memory'}
+                aria-label="Save response to memory"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs transition hover:bg-white/5"
+                style={{ color: memorySaved ? 'var(--dia-accent)' : 'var(--dia-text-muted)' }}
+              >
+                {memorySaved ? <Check size={13} /> : <Brain size={13} />}
+                <span className="text-[11px]">{memorySaved ? 'Saved' : 'Remember'}</span>
               </button>
             )}
 

@@ -65,6 +65,11 @@ class PrivacySecuritySettings(BaseModel):
     temporary_chat_default: bool = False
 
 
+class MemorySettings(BaseModel):
+    enabled: bool = True
+    max_injected: int = Field(default=8, ge=1, le=20)
+
+
 class AboutMetadata(BaseModel):
     app_name: str = APP_NAME
     version: str = APP_VERSION
@@ -83,4 +88,5 @@ class BhaiAISettings(BaseModel):
     personalization: PersonalizationSettings = Field(default_factory=PersonalizationSettings)
     custom_instructions: CustomInstructionsSettings = Field(default_factory=CustomInstructionsSettings)
     privacy_security: PrivacySecuritySettings = Field(default_factory=PrivacySecuritySettings)
+    memory: MemorySettings = Field(default_factory=MemorySettings)
     about: AboutMetadata = Field(default_factory=AboutMetadata)

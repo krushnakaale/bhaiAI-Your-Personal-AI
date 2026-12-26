@@ -184,3 +184,61 @@ def test_sqlite_conversation_persistence_sync_and_temporary_guard(tmp_path: Path
         assert client.get("/api/conversations").json()["count"] == 1
         assert client.delete("/api/conversations").json() == {"deleted_count": 1}
         assert client.get("/api/conversations").json()["count"] == 0
+
+
+def test_personal_memory_crud_sensitive_guard_and_retrieval(tmp_path: Path) -> None:
+    app = create_app(data_dir=tmp_path)
+    with TestClient(app) as client:
+        # Reject sensitive credentials / passwords automatically
+        bad_key = client.post(
+            "/api/memories",
+            json={"content": "My Gemini key is AIzaSuperSecretTokenValue123456", "category": "fact"},
+        )
+        assert bad_key.status_code == 400
+        bad_pwd = client.post(
+            "/api/memories",
+            json={"content": "password=MySecretPass123", "category": "fact"},
+        )
+        assert bad_pwd.status_code == 400
+
+        # Create categorized & pinned memories and verify deduplication
+        m1 = client.post(
+            "/api/memories",
+            json={"content": "Prefer strict TypeScript and Tailwind v4", "category": "preference", "pinned": True},
+        )
+        assert m1.status_code == 200
+        m1_id = m1.json()["id"]
+
+        dup = client.post(
+            "/api/memories",
+            json={"content": "Prefer strict TypeScript and Tailwind v4", "category": "preference"},
+        )
+        assert dup.status_code == 200
+        assert dup.json()["id"] == m1_id
+
+        m2 = client.post(
+            "/api/memories",
+            json={"content": "bhaiAI uses FastAPI backend on port 8000", "category": "project"},
+        )
+        assert m2.status_code == 200
+        m2_id = m2.json()["id"]
+
+        filtered = client.get("/api/memories?q=FastAPI").json()
+        assert filtered["count"] == 1
+        assert filtered["memories"][0]["id"] == m2_id
+
+        exported = client.get("/api/memories/export")
+        assert exported.status_code == 200
+        assert exported.json()["count"] == 2
+
+        patched = client.patch(
+            f"/api/memories/{m2_id}",
+            json={"content": "bhaiAI backend runs FastAPI + SQLite", "pinned": True},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["pinned"] is True
+
+        assert client.delete(f"/api/memories/{m1_id}").json() == {"deleted": True}
+        assert client.get("/api/memories").json()["count"] == 1
+        assert client.delete("/api/memories").json() == {"deleted_count": 1}
+        assert client.get("/api/memories").json()["count"] == 0

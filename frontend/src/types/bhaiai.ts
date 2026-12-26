@@ -41,8 +41,25 @@ export type SettingsSectionId =
   | 'ai_models'
   | 'personalization'
   | 'custom_instructions'
+  | 'memory'
   | 'data_management'
   | 'about';
+
+export type MemoryCategory = 'preference' | 'project' | 'workflow' | 'fact';
+
+export interface MemoryItem {
+  id: string;
+  content: string;
+  category: MemoryCategory;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoriesListResponse {
+  memories: MemoryItem[];
+  count: number;
+}
 
 export interface BhaiAISettings {
   general: {
@@ -83,6 +100,10 @@ export interface BhaiAISettings {
   };
   privacy_security: {
     temporary_chat_default: boolean;
+  };
+  memory: {
+    enabled: boolean;
+    max_injected: number;
   };
   about: {
     app_name: string;

@@ -380,10 +380,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const currentModel = selectableModels.find(
     (m) => m.id === modelId && m.provider_id === providerId,
   );
+  const isRememberCommand = /^\/remember\s+\S+/i.test(text.trim());
   const canSend =
     (text.trim().length > 0 || readyAttachments.length > 0) &&
     !isUploading &&
-    (hasReadyProvider || mode === 'image') &&
+    (hasReadyProvider || mode === 'image' || isRememberCommand) &&
     !isGenerating;
 
   return (

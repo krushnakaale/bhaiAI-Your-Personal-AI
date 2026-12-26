@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ProviderId = Literal["gemini", "groq", "openrouter"]
+MemoryCategory = Literal["preference", "project", "workflow", "fact"]
 AttachmentKind = Literal["image", "pdf", "audio", "text"]
 AspectRatio = Literal["1:1", "16:9", "9:16", "4:3", "3:2"]
 ImageStylePreset = Literal["realistic", "cinematic", "portrait", "art", "3d", "logo"]
@@ -174,4 +175,30 @@ class ConversationsSyncRequest(BaseModel):
 
 class ConversationsListResponse(BaseModel):
     conversations: list[ConversationPayload] = Field(default_factory=list)
+    count: int = 0
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str = Field(min_length=2, max_length=2000)
+    category: MemoryCategory = "fact"
+    pinned: bool = False
+
+
+class MemoryUpdateRequest(BaseModel):
+    content: str | None = Field(default=None, min_length=2, max_length=2000)
+    category: MemoryCategory | None = None
+    pinned: bool | None = None
+
+
+class MemoryItem(BaseModel):
+    id: str
+    content: str
+    category: MemoryCategory
+    pinned: bool
+    createdAt: str
+    updatedAt: str
+
+
+class MemoriesListResponse(BaseModel):
+    memories: list[MemoryItem] = Field(default_factory=list)
     count: int = 0

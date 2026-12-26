@@ -24,6 +24,10 @@ from app.schemas.chat import (
     ConversationsSyncRequest,
     ImageGenerateRequest,
     ImageGenerateResponse,
+    MemoriesListResponse,
+    MemoryCreateRequest,
+    MemoryItem,
+    MemoryUpdateRequest,
     PollinationsStatusResponse,
     ProviderId,
     ProvidersStatusResponse,
@@ -42,6 +46,7 @@ from app.services.images import (
     invalidate_image_quota_cache,
     probe_pollinations_key,
 )
+from app.services.memory_repo import MemoryRepository
 from app.services.providers import (
     ActiveStreamRegistry,
     get_live_providers_status,
@@ -74,6 +79,10 @@ def _uploads(request: Request) -> UploadStore:
 
 def _conversations(request: Request) -> ConversationsRepository:
     return request.app.state.conversations_repo
+
+
+def _memories(request: Request) -> MemoryRepository:
+    return request.app.state.memory_repo
 
 
 def _sse_line(event: str, payload: dict[str, Any]) -> str:
@@ -183,6 +192,56 @@ def delete_conversation_record(request: Request, conversation_id: str) -> dict[s
 @router.delete("/conversations")
 def clear_conversations(request: Request) -> dict[str, int]:
     deleted_count = _conversations(request).clear_all()
+    return {"deleted_count": deleted_count}
+
+
+@router.get("/memories", response_model=MemoriesListResponse)
+def list_memories(request: Request, q: str = Query(default="")) -> MemoriesListResponse:
+    items = _memories(request).list_all(q)
+    return MemoriesListResponse(memories=items, count=len(items))
+
+
+@router.get("/memories/export")
+def export_memories(request: Request) -> JSONResponse:
+    items = [item.model_dump() for item in _memories(request).list_all()]
+    return JSONResponse(
+        content={"memories": items, "count": len(items)},
+        headers={"Content-Disposition": 'attachment; filename="bhaiai-memories.json"'},
+    )
+
+
+@router.post("/memories", response_model=MemoryItem)
+def create_memory(request: Request, payload: MemoryCreateRequest) -> MemoryItem:
+    try:
+        return _memories(request).create(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/memories/{memory_id}", response_model=MemoryItem)
+def update_memory(
+    request: Request,
+    memory_id: str,
+    payload: MemoryUpdateRequest,
+) -> MemoryItem:
+    try:
+        updated = _memories(request).update(memory_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Memory entry not found.")
+    return updated
+
+
+@router.delete("/memories/{memory_id}")
+def delete_memory(request: Request, memory_id: str) -> dict[str, bool]:
+    deleted = _memories(request).delete(memory_id)
+    return {"deleted": deleted}
+
+
+@router.delete("/memories")
+def clear_memories(request: Request) -> dict[str, int]:
+    deleted_count = _memories(request).clear_all()
     return {"deleted_count": deleted_count}
 
 
@@ -491,6 +550,17 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
         )
 
     cancel_event = registry.register(req_id)
+    memory_snippets: list[str] = []
+    if settings.memory.enabled:
+        latest_user_text = next(
+            (m.content for m in reversed(payload.messages) if m.role == "user" and m.content.strip()),
+            "",
+        )
+        matched_memories = _memories(request).retrieve_for_query(
+            latest_user_text,
+            limit=settings.memory.max_injected,
+        )
+        memory_snippets = [f"[{m.category}] {m.content}" for m in matched_memories]
 
     async def event_generator() -> AsyncIterator[str]:
         active_model_id = payload.model_id
@@ -514,6 +584,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                     timeout_sec=timeout_sec,
                     cancel_event=cancel_event,
                     response_style=payload.response_style,
+                    memory_snippets=memory_snippets,
                     upload_store=_uploads(request),
                     http_client=request.app.state.http_client,
                 )
@@ -528,6 +599,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                     timeout_sec=timeout_sec,
                     cancel_event=cancel_event,
                     response_style=payload.response_style,
+                    memory_snippets=memory_snippets,
                     upload_store=_uploads(request),
                     http_client=request.app.state.http_client,
                 )

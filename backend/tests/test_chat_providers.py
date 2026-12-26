@@ -265,6 +265,10 @@ def test_gemini_discovery_streaming_usage_and_paid_guard(tmp_path: Path, monkeyp
                 "/api/settings",
                 json={"custom_instructions": {"about_user": "Uses Python and React"}},
             )
+            client.post(
+                "/api/memories",
+                json={"content": "Project uses SQLite local database", "category": "project", "pinned": True},
+            )
 
             # Invalid key fails verification and is NOT saved
             bad = client.post(
@@ -331,6 +335,7 @@ def test_gemini_discovery_streaming_usage_and_paid_guard(tmp_path: Path, monkeyp
             assert "Answer clarity rules:" in sys_txt
             assert "Direct & Crisp" in sys_txt
             assert "Uses Python and React" in sys_txt
+            assert "Project uses SQLite local database" in sys_txt
             assert len(state.last_gemini_body["contents"]) == 3
 
             usage = client.get("/api/usage").json()

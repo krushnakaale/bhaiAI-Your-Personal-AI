@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  Brain,
+  Check,
   CheckCircle2,
   Cpu,
   Database,
@@ -9,6 +11,10 @@ import {
   KeyRound,
   Loader2,
   Palette,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
   Power,
   RotateCcw,
   Sparkles,
@@ -22,6 +28,8 @@ import type {
   BhaiAISettings,
   DeepPartial,
   DiaAtmosphere,
+  MemoryCategory,
+  MemoryItem,
   PollinationsStatusResponse,
   ProviderId,
   ProviderStatusItem,
@@ -38,6 +46,7 @@ interface SettingsModalProps {
   providersStatus: ProvidersStatusResponse;
   pollinationsStatus?: PollinationsStatusResponse;
   usageStats: UsageStatsResponse | null;
+  memories?: MemoryItem[];
   persistedChatCount?: number;
   backendOnline: boolean;
   syncError: string | null;
@@ -48,6 +57,17 @@ interface SettingsModalProps {
   onRefreshPollinations?: () => Promise<PollinationsStatusResponse>;
   onResetUsage: () => Promise<void>;
   onClearChats?: () => Promise<void>;
+  onAddMemory?: (payload: {
+    content: string;
+    category?: MemoryCategory;
+    pinned?: boolean;
+  }) => Promise<MemoryItem>;
+  onUpdateMemory?: (
+    memoryId: string,
+    payload: { content?: string; category?: MemoryCategory; pinned?: boolean },
+  ) => Promise<MemoryItem>;
+  onDeleteMemory?: (memoryId: string) => Promise<void>;
+  onClearMemories?: () => Promise<void>;
 }
 
 const SECTIONS: Array<{
@@ -60,6 +80,7 @@ const SECTIONS: Array<{
   { id: 'ai_models', label: 'AI Models', icon: Cpu },
   { id: 'personalization', label: 'Personalization', icon: UserCheck },
   { id: 'custom_instructions', label: 'Custom Instructions', icon: Sparkles },
+  { id: 'memory', label: 'Personal Memory', icon: Brain },
   { id: 'data_management', label: 'Data Management', icon: Database },
   { id: 'about', label: 'About bhaiAI', icon: Info },
 ];
@@ -385,6 +406,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   providersStatus,
   pollinationsStatus,
   usageStats,
+  memories = [],
   persistedChatCount = 0,
   backendOnline,
   syncError,
@@ -395,9 +417,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRefreshPollinations,
   onResetUsage,
   onClearChats,
+  onAddMemory,
+  onUpdateMemory,
+  onDeleteMemory,
+  onClearMemories,
 }) => {
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
   const [confirmClearChats, setConfirmClearChats] = useState(false);
+
+  const [memoryInput, setMemoryInput] = useState('');
+  const [memoryCategory, setMemoryCategory] = useState<MemoryCategory>('fact');
+  const [memorySearch, setMemorySearch] = useState('');
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editingMemoryDraft, setEditingMemoryDraft] = useState('');
+  const [confirmClearMemories, setConfirmClearMemories] = useState(false);
 
   const [pollKeyInput, setPollKeyInput] = useState('');
   const [pollBusy, setPollBusy] = useState(false);
@@ -1058,6 +1093,327 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </Row>
               </Group>
+            )}
+
+            {section === 'memory' && (
+              <div className="space-y-5">
+                <Group
+                  title="Personal Memory Engine"
+                  hint="Relevant memories (never passwords or API keys) are automatically included in prompts across Gemini, Groq, and OpenRouter."
+                >
+                  <Row
+                    label="Enable Personal Memory"
+                    description="Inject pinned and query-matched memories into AI conversations."
+                  >
+                    <Switch
+                      checked={settings.memory.enabled}
+                      label="Enable Personal Memory"
+                      onChange={(v) => void onUpdate({ memory: { enabled: v } })}
+                    />
+                  </Row>
+                  <Row label="Max memories per prompt">
+                    <SelectControl
+                      label="Max memories per prompt"
+                      value={String(settings.memory.max_injected)}
+                      options={[
+                        ['4', '4 memories'],
+                        ['8', '8 memories'],
+                        ['12', '12 memories'],
+                        ['16', '16 memories'],
+                      ]}
+                      onChange={(v) =>
+                        void onUpdate({ memory: { max_injected: Number(v) } })
+                      }
+                    />
+                  </Row>
+                </Group>
+
+                <Group
+                  title="Add Memory"
+                  hint="Or type /remember <fact> directly in chat, or click the brain icon on any message."
+                >
+                  <div className="space-y-2.5 p-4">
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        value={memoryInput}
+                        onChange={(e) => setMemoryInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && memoryInput.trim() && onAddMemory && !memoryBusy) {
+                            e.preventDefault();
+                            setMemoryBusy(true);
+                            setMemoryError(null);
+                            void onAddMemory({ content: memoryInput.trim(), category: memoryCategory })
+                              .then(() => setMemoryInput(''))
+                              .catch((err) =>
+                                setMemoryError(
+                                  err instanceof Error ? err.message : 'Failed to save memory.',
+                                ),
+                              )
+                              .finally(() => setMemoryBusy(false));
+                          }
+                        }}
+                        placeholder="e.g. Prefer TypeScript strict mode and FastAPI backend…"
+                        aria-label="Add personal memory"
+                        className="min-w-0 flex-1 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs outline-none"
+                        style={{
+                          borderColor: 'var(--dia-border)',
+                          background: 'var(--dia-bg-input)',
+                        }}
+                      />
+                      <select
+                        aria-label="Memory category"
+                        value={memoryCategory}
+                        onChange={(e) => setMemoryCategory(e.target.value as MemoryCategory)}
+                        className="cursor-pointer rounded-[var(--dia-radius-control)] border px-2.5 py-2 text-xs outline-none"
+                        style={{
+                          borderColor: 'var(--dia-border)',
+                          background: 'var(--dia-bg-input)',
+                        }}
+                      >
+                        <option value="fact" style={{ color: '#0f172a' }}>Fact</option>
+                        <option value="preference" style={{ color: '#0f172a' }}>Preference</option>
+                        <option value="project" style={{ color: '#0f172a' }}>Project</option>
+                        <option value="workflow" style={{ color: '#0f172a' }}>Workflow</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={memoryBusy || !memoryInput.trim() || !onAddMemory}
+                        onClick={async () => {
+                          if (!onAddMemory || !memoryInput.trim()) return;
+                          setMemoryBusy(true);
+                          setMemoryError(null);
+                          try {
+                            await onAddMemory({
+                              content: memoryInput.trim(),
+                              category: memoryCategory,
+                            });
+                            setMemoryInput('');
+                          } catch (err) {
+                            setMemoryError(
+                              err instanceof Error ? err.message : 'Failed to save memory.',
+                            );
+                          } finally {
+                            setMemoryBusy(false);
+                          }
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] px-3 py-2 text-xs font-medium text-white disabled:opacity-40"
+                        style={{ background: 'var(--dia-gradient-cta)' }}
+                      >
+                        <Plus size={13} /> Save Memory
+                      </button>
+                    </div>
+                    {memoryError && (
+                      <p className="text-[11px] text-rose-300" role="alert">
+                        {memoryError}
+                      </p>
+                    )}
+                  </div>
+                </Group>
+
+                <Group
+                  title={`Stored Memories (${memories.length})`}
+                  hint="Search, pin priority facts, export JSON, edit, or delete individual entries."
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                    <input
+                      value={memorySearch}
+                      onChange={(e) => setMemorySearch(e.target.value)}
+                      placeholder="Filter stored memories…"
+                      aria-label="Filter stored memories"
+                      className="min-w-0 flex-1 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs outline-none"
+                      style={{
+                        borderColor: 'var(--dia-border)',
+                        background: 'var(--dia-bg-input)',
+                      }}
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={memories.length === 0}
+                        onClick={() => {
+                          const url = URL.createObjectURL(
+                            new Blob([JSON.stringify({ memories }, null, 2)], {
+                              type: 'application/json',
+                            }),
+                          );
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = 'bhaiai-memories.json';
+                          a.click();
+                          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-[11px] disabled:opacity-40"
+                        style={{ borderColor: 'var(--dia-border)' }}
+                      >
+                        <Download size={12} /> Export
+                      </button>
+                      {onClearMemories && (
+                        confirmClearMemories ? (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onClearMemories();
+                              setConfirmClearMemories(false);
+                            }}
+                            className="cursor-pointer rounded-[var(--dia-radius-control)] border border-rose-500/40 bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-medium text-rose-200"
+                          >
+                            Confirm Clear All
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={memories.length === 0}
+                            onClick={() => setConfirmClearMemories(true)}
+                            className="cursor-pointer rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300 disabled:opacity-40"
+                          >
+                            Clear All
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  {memories
+                    .filter((m) =>
+                      !memorySearch.trim()
+                        ? true
+                        : m.content.toLowerCase().includes(memorySearch.trim().toLowerCase()) ||
+                          m.category.toLowerCase().includes(memorySearch.trim().toLowerCase()),
+                    )
+                    .map((item) => {
+                      const isEditing = editingMemoryId === item.id;
+                      return (
+                        <div key={item.id} className="space-y-2 px-4 py-3">
+                          {isEditing ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                value={editingMemoryDraft}
+                                onChange={(e) => setEditingMemoryDraft(e.target.value)}
+                                aria-label="Edit memory entry"
+                                className="min-w-0 flex-1 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs outline-none"
+                                style={{
+                                  borderColor: 'var(--dia-accent-border)',
+                                  background: 'var(--dia-bg-input)',
+                                }}
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!onUpdateMemory || !editingMemoryDraft.trim()) return;
+                                  setMemoryError(null);
+                                  try {
+                                    await onUpdateMemory(item.id, {
+                                      content: editingMemoryDraft.trim(),
+                                    });
+                                    setEditingMemoryId(null);
+                                  } catch (err) {
+                                    setMemoryError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Could not update memory.',
+                                    );
+                                  }
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-xs text-emerald-300 hover:bg-white/10"
+                              >
+                                <Check size={13} /> Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingMemoryId(null)}
+                                className="cursor-pointer rounded px-2 py-1 text-xs"
+                                style={{ color: 'var(--dia-text-muted)' }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className="rounded-full border px-2 py-0.5 text-[10px] uppercase"
+                                    style={{
+                                      fontFamily: 'var(--font-mono)',
+                                      borderColor: 'var(--dia-border-subtle)',
+                                      color: 'var(--dia-accent-text)',
+                                    }}
+                                  >
+                                    {item.category}
+                                  </span>
+                                  {item.pinned && (
+                                    <span
+                                      className="text-[10px]"
+                                      style={{ color: 'var(--dia-accent)' }}
+                                    >
+                                      Pinned
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-1.5 text-xs leading-relaxed">{item.content}</p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {onUpdateMemory && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void onUpdateMemory(item.id, { pinned: !item.pinned })
+                                    }
+                                    title={item.pinned ? 'Unpin memory' : 'Pin memory'}
+                                    aria-label={item.pinned ? 'Unpin memory' : 'Pin memory'}
+                                    className="cursor-pointer rounded p-1.5 transition hover:bg-white/10"
+                                    style={{
+                                      color: item.pinned
+                                        ? 'var(--dia-accent)'
+                                        : 'var(--dia-text-muted)',
+                                    }}
+                                  >
+                                    {item.pinned ? <PinOff size={13} /> : <Pin size={13} />}
+                                  </button>
+                                )}
+                                {onUpdateMemory && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingMemoryId(item.id);
+                                      setEditingMemoryDraft(item.content);
+                                    }}
+                                    title="Edit memory"
+                                    aria-label="Edit memory"
+                                    className="cursor-pointer rounded p-1.5 transition hover:bg-white/10"
+                                    style={{ color: 'var(--dia-text-muted)' }}
+                                  >
+                                    <Pencil size={13} />
+                                  </button>
+                                )}
+                                {onDeleteMemory && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onDeleteMemory(item.id)}
+                                    title="Delete memory"
+                                    aria-label="Delete memory"
+                                    className="cursor-pointer rounded p-1.5 text-rose-300/80 transition hover:bg-rose-500/15"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                  {memories.length === 0 && (
+                    <p
+                      className="px-4 py-6 text-center text-xs"
+                      style={{ color: 'var(--dia-text-dim)' }}
+                    >
+                      No saved personal memories yet. Add preferences, tech stack, or project facts above.
+                    </p>
+                  )}
+                </Group>
+              </div>
             )}
 
             {section === 'data_management' && (

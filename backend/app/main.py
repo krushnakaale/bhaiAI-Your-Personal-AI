@@ -25,6 +25,7 @@ from app.config import (
 from app.db import create_db_session_factory
 from app.security.credentials import CredentialStore
 from app.services.conversations_repo import ConversationsRepository
+from app.services.memory_repo import MemoryRepository
 from app.services.providers import ActiveStreamRegistry
 from app.services.settings_repo import SettingsRepository
 from app.services.uploads import UploadStore
@@ -43,6 +44,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         app_instance.state.data_dir = resolved_dir
         app_instance.state.settings_repo = SettingsRepository(session_factory)
         app_instance.state.conversations_repo = ConversationsRepository(session_factory)
+        app_instance.state.memory_repo = MemoryRepository(session_factory)
         app_instance.state.credentials = CredentialStore(resolved_dir)
         app_instance.state.active_streams = ActiveStreamRegistry()
         app_instance.state.uploads = UploadStore(resolved_dir)

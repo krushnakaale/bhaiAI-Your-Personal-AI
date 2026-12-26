@@ -4,6 +4,8 @@ import type {
   BhaiAISettings,
   DeepPartial,
   DiaAtmosphere,
+  MemoryCategory,
+  MemoryItem,
   PollinationsStatusResponse,
   ProvidersStatusResponse,
   ThemeMode,
@@ -49,6 +51,10 @@ export const DEFAULT_SETTINGS: BhaiAISettings = {
   },
   privacy_security: {
     temporary_chat_default: false,
+  },
+  memory: {
+    enabled: true,
+    max_injected: 8,
   },
   about: {
     app_name: 'bhaiAI',
@@ -123,6 +129,7 @@ interface SettingsState {
   providersStatus: ProvidersStatusResponse;
   pollinationsStatus: PollinationsStatusResponse;
   usageStats: UsageStatsResponse | null;
+  memories: MemoryItem[];
   checkingProviders: boolean;
   backendOnline: boolean;
   syncError: string | null;
@@ -132,6 +139,18 @@ interface SettingsState {
   refreshPollinations: () => Promise<PollinationsStatusResponse>;
   refreshUsage: () => Promise<void>;
   resetUsage: () => Promise<void>;
+  refreshMemories: (query?: string) => Promise<void>;
+  addMemory: (payload: {
+    content: string;
+    category?: MemoryCategory;
+    pinned?: boolean;
+  }) => Promise<MemoryItem>;
+  updateMemory: (
+    memoryId: string,
+    payload: { content?: string; category?: MemoryCategory; pinned?: boolean },
+  ) => Promise<MemoryItem>;
+  deleteMemory: (memoryId: string) => Promise<void>;
+  clearAllMemories: () => Promise<void>;
   updateSettings: (patch: DeepPartial<BhaiAISettings>) => Promise<void>;
   resetSettings: () => Promise<void>;
 }
@@ -165,6 +184,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   providersStatus: EMPTY_PROVIDERS_STATUS,
   pollinationsStatus: EMPTY_POLLINATIONS_STATUS,
   usageStats: null,
+  memories: [],
   checkingProviders: false,
   backendOnline: false,
   syncError: null,
@@ -174,12 +194,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ loading: true, checkingProviders: true, syncError: null });
     applyDiaThemeToDocument(get().settings);
     try {
-      const [remoteSettings, providersStatus, usageStats, pollinationsStatus] = await Promise.all([
-        api.getSettings(),
-        api.getProvidersStatus(),
-        api.getUsageStats(),
-        api.getPollinationsStatus().catch(() => EMPTY_POLLINATIONS_STATUS),
-      ]);
+      const [remoteSettings, providersStatus, usageStats, pollinationsStatus, memoriesResp] =
+        await Promise.all([
+          api.getSettings(),
+          api.getProvidersStatus(),
+          api.getUsageStats(),
+          api.getPollinationsStatus().catch(() => EMPTY_POLLINATIONS_STATUS),
+          api.listMemories().catch(() => ({ memories: [], count: 0 })),
+        ]);
       applyDiaThemeToDocument(remoteSettings);
       saveCachedSettings(remoteSettings);
       set({
@@ -187,6 +209,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         providersStatus,
         pollinationsStatus,
         usageStats,
+        memories: memoriesResp.memories,
         checkingProviders: false,
         backendOnline: true,
         loading: false,
@@ -243,6 +266,44 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     } catch {
       /* ignore */
     }
+  },
+
+  refreshMemories: async (query = '') => {
+    try {
+      const res = await api.listMemories(query);
+      set({ memories: res.memories });
+    } catch {
+      /* ignore transient fetch failure */
+    }
+  },
+
+  addMemory: async (payload) => {
+    const created = await api.createMemory(payload);
+    set((state) => {
+      const rest = state.memories.filter((m) => m.id !== created.id);
+      return { memories: [created, ...rest] };
+    });
+    return created;
+  },
+
+  updateMemory: async (memoryId, payload) => {
+    const updated = await api.updateMemory(memoryId, payload);
+    set((state) => ({
+      memories: state.memories.map((m) => (m.id === updated.id ? updated : m)),
+    }));
+    return updated;
+  },
+
+  deleteMemory: async (memoryId) => {
+    await api.deleteMemory(memoryId);
+    set((state) => ({
+      memories: state.memories.filter((m) => m.id !== memoryId),
+    }));
+  },
+
+  clearAllMemories: async () => {
+    await api.clearAllMemories();
+    set({ memories: [] });
   },
 
   updateSettings: async (patch) => {

@@ -248,6 +248,7 @@ interface AppState {
     temperature?: number;
     timeoutSec?: number;
     onUsageRecorded?: () => void;
+    onRememberFact?: (fact: string) => Promise<void>;
   }) => Promise<void>;
   regenerateResponse: (params: {
     assistantNodeId: string;
@@ -256,6 +257,7 @@ interface AppState {
     temperature?: number;
     timeoutSec?: number;
     onUsageRecorded?: () => void;
+    onRememberFact?: (fact: string) => Promise<void>;
   }) => Promise<void>;
   editAndResend: (params: {
     userNodeId: string;
@@ -265,6 +267,7 @@ interface AppState {
     temperature?: number;
     timeoutSec?: number;
     onUsageRecorded?: () => void;
+    onRememberFact?: (fact: string) => Promise<void>;
   }) => Promise<void>;
   switchBranch: (nodeId: string, direction: -1 | 1) => void;
   stopGeneration: () => void;
@@ -726,12 +729,18 @@ export const useAppStore = create<AppState>((set, get) => {
       temperature,
       timeoutSec,
       onUsageRecorded,
+      onRememberFact,
     }) => {
       const trimmed = content.trim();
       if ((!trimmed && attachments.length === 0) || get().isGenerating) return;
 
+      const rememberMatch =
+        attachments.length === 0 ? trimmed.match(/^\/remember\s+(.+)$/is) : null;
+      const isRememberCommand = Boolean(rememberMatch && onRememberFact);
+
       const isImageGeneration =
-        mode === 'image' || detectImageGenerationIntent(trimmed, attachments.length > 0);
+        !isRememberCommand &&
+        (mode === 'image' || detectImageGenerationIntent(trimmed, attachments.length > 0));
 
       const state = get();
       let conversation = state.conversations.find(
@@ -744,15 +753,18 @@ export const useAppStore = create<AppState>((set, get) => {
           conversation?.modelId ?? state.draftModelId,
           conversation?.providerId ?? state.draftProviderId,
         ) ??
-        (isImageGeneration
+        (isImageGeneration || isRememberCommand
           ? {
-              id: conversation?.modelId || state.draftModelId || 'gemini-3.1-flash-lite-image',
-              display_name: 'Image Generator',
+              id:
+                conversation?.modelId ||
+                state.draftModelId ||
+                (isRememberCommand ? 'personal-memory' : 'gemini-3.1-flash-lite-image'),
+              display_name: isRememberCommand ? 'Personal Memory' : 'Image Generator',
               provider_id: 'gemini' as const,
               provider_name: 'Google Gemini',
               is_free_tier: true,
               available: true,
-              details: 'Image Generation',
+              details: isRememberCommand ? 'Personal Memory' : 'Image Generation',
             }
           : null);
 
@@ -791,6 +803,73 @@ export const useAppStore = create<AppState>((set, get) => {
 
       const activePath = getActiveMessagePath(conversation);
       const parentNode = activePath[activePath.length - 1] ?? null;
+
+      if (isRememberCommand && rememberMatch && onRememberFact) {
+        const factText = rememberMatch[1].trim();
+        const userNode: MessageNode = {
+          id: createId('msg'),
+          parentId: parentNode ? parentNode.id : null,
+          role: 'user',
+          content: trimmed,
+          createdAt: nowIso(),
+          providerId: chosenModel.provider_id,
+          modelId: chosenModel.id,
+          status: 'complete',
+          childrenIds: [],
+          activeChildIndex: 0,
+        };
+        const assistantNode: MessageNode = {
+          id: createId('msg'),
+          parentId: userNode.id,
+          role: 'assistant',
+          content: '',
+          createdAt: nowIso(),
+          providerId: chosenModel.provider_id,
+          modelId: 'personal-memory',
+          status: 'streaming',
+          childrenIds: [],
+          activeChildIndex: 0,
+        };
+        userNode.childrenIds.push(assistantNode.id);
+        conversation.nodes[userNode.id] = userNode;
+        conversation.nodes[assistantNode.id] = assistantNode;
+        if (parentNode) {
+          const parentRef = conversation.nodes[parentNode.id];
+          parentRef.childrenIds.push(userNode.id);
+          parentRef.activeChildIndex = parentRef.childrenIds.length - 1;
+        } else {
+          conversation.rootIds.push(userNode.id);
+          conversation.activeRootIndex = conversation.rootIds.length - 1;
+        }
+        conversation.updatedAt = nowIso();
+        savePersistedConversations(conversations);
+        set({
+          conversations,
+          activeConversationId: conversation.id,
+          chatError: null,
+        });
+
+        try {
+          await onRememberFact(factText);
+          updateNode(conversation.id, assistantNode.id, (node) => ({
+            ...node,
+            status: 'complete',
+            content: `Saved to **Personal Memory** (*Settings → Personal Memory*):\n\n> ${factText}`,
+          }));
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Failed to save memory.';
+          updateNode(conversation.id, assistantNode.id, (node) => ({
+            ...node,
+            status: 'error',
+            errorMessage: message,
+          }));
+          set({ chatError: message });
+        }
+        syncConversationToBackend(
+          get().conversations.find((c) => c.id === conversation!.id),
+        );
+        return;
+      }
 
       const userNode: MessageNode = {
         id: createId('msg'),

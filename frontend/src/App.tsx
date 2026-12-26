@@ -16,6 +16,7 @@ export default function App() {
     providersStatus,
     pollinationsStatus,
     usageStats,
+    memories,
     checkingProviders,
     backendOnline,
     syncError,
@@ -24,6 +25,10 @@ export default function App() {
     refreshPollinations,
     refreshUsage,
     resetUsage,
+    addMemory,
+    updateMemory,
+    deleteMemory,
+    clearAllMemories,
     updateSettings,
     resetSettings,
   } = useSettingsStore();
@@ -176,6 +181,9 @@ export default function App() {
           temperature: settings.ai_models.temperature,
           timeoutSec: settings.ai_models.timeout_sec,
           onUsageRecorded: () => void refreshUsage(),
+          onRememberFact: async (fact) => {
+            await addMemory({ content: fact, category: 'fact' });
+          },
         })
       }
       onStop={stopGeneration}
@@ -285,6 +293,13 @@ export default function App() {
               messages={activeMessages}
               showTokenBadges={settings.general.show_token_badges}
               isGenerating={isGenerating}
+              voiceLanguage={settings.general.voice_language}
+              onSaveMemory={async (text, role) => {
+                await addMemory({
+                  content: text.slice(0, 1800),
+                  category: role === 'user' ? 'preference' : 'fact',
+                });
+              }}
               onEditAndResend={(nodeId, newContent) =>
                 void editAndResend({
                   userNodeId: nodeId,
@@ -337,6 +352,7 @@ export default function App() {
           providersStatus={providersStatus}
           pollinationsStatus={pollinationsStatus}
           usageStats={usageStats}
+          memories={memories}
           persistedChatCount={conversations.filter((c) => !c.temporary).length}
           backendOnline={backendOnline}
           syncError={syncError}
@@ -347,6 +363,10 @@ export default function App() {
           onRefreshPollinations={refreshPollinations}
           onResetUsage={resetUsage}
           onClearChats={clearAllConversations}
+          onAddMemory={addMemory}
+          onUpdateMemory={updateMemory}
+          onDeleteMemory={deleteMemory}
+          onClearMemories={clearAllMemories}
         />
       )}
 

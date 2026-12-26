@@ -43,7 +43,8 @@
 
 ### Cloud AI Chat & Multi-Provider Streaming
 - **Multi-Provider Cloud AI:** Unified support for **Google Gemini API**, **Groq API**, and **OpenRouter API** with live dynamic model discovery and seamless mid-conversation provider switching.
-- **Multimodal Uploads & Voice Input:** Attach images, PDFs, code/text files, or audio clips (`+` menu, drag-and-drop, or `Ctrl+V` paste) and dictate prompts via English, Hindi, or Marathi voice search.
+- **Multimodal Uploads & Voice I/O:** Attach images, PDFs, code/text files, or audio clips (`+` menu, drag-and-drop, or `Ctrl+V` paste), dictate prompts in English/Hindi/Marathi, and listen to answers with interruptible **Read-Aloud (TTS)** controls.
+- **Personal Memory System:** Persistent SQLite memory store with credential-blocking safeguards, relevance-ranked prompt injection across Gemini, Groq, and OpenRouter, `/remember` chat commands, 1-click Save-to-Memory message buttons, and a full **Settings → Personal Memory** manager (pin, edit, filter, export, delete).
 - **AI Image Studio:** Natural language prompt detection + dedicated `Create image` mode supporting realistic/cinematic/portrait/art/3D/logo presets, HD resolution, and regenerable/tweakable prompts.
 - **Real-Time SSE Streaming:** Token-by-token streaming output with answer clarity modes (`Balanced`, `Direct`, `Step-by-Step`, `Technical`), **Stop** control, and inline retry recovery.
 - **Conversation Branching:** Edit any message and resend, or regenerate responses to switch cleanly between alternate response branches (`< 1/2 >`).
@@ -189,6 +190,9 @@ bhaiAI supports split cloud hosting (**Vercel** for the React frontend + **Rende
 | `GET /api/conversations` · `POST /api/conversations/sync` | List persisted SQLite conversations or migrate local browser history |
 | `PUT /api/conversations/{id}` · `DELETE /api/conversations/{id}` | Save, update, or delete a persisted conversation tree |
 | `DELETE /api/conversations` | Clear all persisted SQLite conversations |
+| `GET /api/memories` · `POST /api/memories` | List, search, or save guarded Personal Memory entries |
+| `PATCH /api/memories/{id}` · `DELETE /api/memories/{id}` | Edit, pin, or delete a memory entry |
+| `GET /api/memories/export` · `DELETE /api/memories` | Export stored memories as JSON or clear all |
 
 ---
 

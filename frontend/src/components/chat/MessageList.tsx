@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { MessageItem } from '@/components/chat/MessageItem';
+import { useSpeechSynthesis } from '@/hooks/useSpeechSynthesis';
 import { getBranchSiblingInfo } from '@/state/useAppStore';
 import type {
   Conversation,
@@ -8,6 +9,7 @@ import type {
   ImageQuality,
   ImageStylePreset,
   MessageNode,
+  VoiceLanguage,
 } from '@/types/bhaiai';
 
 interface MessageListProps {
@@ -15,6 +17,8 @@ interface MessageListProps {
   messages: MessageNode[];
   showTokenBadges: boolean;
   isGenerating: boolean;
+  voiceLanguage?: VoiceLanguage;
+  onSaveMemory?: (content: string, role: 'user' | 'assistant') => Promise<void>;
   onEditAndResend: (nodeId: string, newContent: string) => void;
   onSwitchBranch: (nodeId: string, dir: -1 | 1) => void;
   onRegenerate: (nodeId: string) => void;
@@ -32,6 +36,8 @@ export const MessageList: React.FC<MessageListProps> = ({
   messages,
   showTokenBadges,
   isGenerating,
+  voiceLanguage = 'en-IN',
+  onSaveMemory,
   onEditAndResend,
   onSwitchBranch,
   onRegenerate,
@@ -40,6 +46,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const speech = useSpeechSynthesis(voiceLanguage);
 
   const lastMessageContent = messages[messages.length - 1]?.content ?? '';
 
@@ -84,7 +91,11 @@ export const MessageList: React.FC<MessageListProps> = ({
               branchInfo={getBranchSiblingInfo(conversation, node.id)}
               showTokenBadges={showTokenBadges}
               isGenerating={isGenerating}
+              ttsSupported={speech.supported}
+              isSpeaking={speech.speakingNodeId === node.id}
               onCopy={handleCopy}
+              onToggleSpeak={speech.toggleSpeak}
+              onSaveMemory={onSaveMemory}
               onEditAndResend={onEditAndResend}
               onSwitchBranch={onSwitchBranch}
               onRegenerate={onRegenerate}

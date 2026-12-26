@@ -136,7 +136,11 @@ TONE_STYLE_GUIDANCE: dict[str, str] = {
 }
 
 
-def build_system_prompt(settings: BhaiAISettings, response_style_override: str | None = None) -> str:
+def build_system_prompt(
+    settings: BhaiAISettings,
+    response_style_override: str | None = None,
+    memory_snippets: list[str] | None = None,
+) -> str:
     parts: list[str] = [
         "You are bhaiAI, Krushna Kale's personal cloud AI and software development assistant.\n"
         "Answer clarity rules:\n"
@@ -163,6 +167,13 @@ def build_system_prompt(settings: BhaiAISettings, response_style_override: str |
             parts.append(f"About the user:\n{about}")
         if style:
             parts.append(f"Response style instructions:\n{style}")
+    if memory_snippets:
+        joined = "\n".join(f"- {snippet}" for snippet in memory_snippets if snippet.strip())
+        if joined:
+            parts.append(
+                "Personal Memory (remembered facts & preferences — use naturally when helpful):\n"
+                + joined
+            )
     return "\n\n".join(parts)
 
 
@@ -1090,6 +1101,7 @@ async def stream_gemini_chat(
     timeout_sec: float,
     cancel_event: asyncio.Event,
     response_style: str | None = None,
+    memory_snippets: list[str] | None = None,
     upload_store: UploadStore | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[StreamTokenEvent]:
@@ -1111,7 +1123,11 @@ async def stream_gemini_chat(
     queue: list[str] = [model_id]
     fallback_loaded = False
     fallback_reason: str | None = None
-    system_prompt = build_system_prompt(settings, response_style_override=response_style)
+    system_prompt = build_system_prompt(
+        settings,
+        response_style_override=response_style,
+        memory_snippets=memory_snippets,
+    )
 
     while queue:
         active_model = queue.pop(0)
@@ -1424,6 +1440,7 @@ async def stream_openai_chat(
     timeout_sec: float,
     cancel_event: asyncio.Event,
     response_style: str | None = None,
+    memory_snippets: list[str] | None = None,
     upload_store: UploadStore | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[StreamTokenEvent]:
@@ -1441,7 +1458,11 @@ async def stream_openai_chat(
         )
         return
 
-    system_prompt = build_system_prompt(settings, response_style_override=response_style)
+    system_prompt = build_system_prompt(
+        settings,
+        response_style_override=response_style,
+        memory_snippets=memory_snippets,
+    )
     openai_messages = _build_openai_messages(messages, upload_store, system_prompt)
     if not openai_messages:
         yield StreamTokenEvent(

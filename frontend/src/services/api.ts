@@ -8,6 +8,9 @@ import type {
   ImageGenerateResponse,
   ImageQuality,
   ImageStylePreset,
+  MemoriesListResponse,
+  MemoryCategory,
+  MemoryItem,
   PollinationsStatusResponse,
   ProviderId,
   ProvidersStatusResponse,
@@ -124,6 +127,41 @@ export const api = {
     ),
   clearAllConversations: () =>
     requestJson<{ deleted_count: number }>('/conversations', {
+      method: 'DELETE',
+    }),
+
+  listMemories: (query = '') =>
+    requestJson<MemoriesListResponse>(
+      query.trim() ? `/memories?q=${encodeURIComponent(query.trim())}` : '/memories',
+      { cache: 'no-store' },
+    ),
+  createMemory: (payload: {
+    content: string;
+    category?: MemoryCategory;
+    pinned?: boolean;
+  }) =>
+    requestJson<MemoryItem>('/memories', {
+      method: 'POST',
+      body: JSON.stringify({
+        content: payload.content,
+        category: payload.category ?? 'fact',
+        pinned: payload.pinned ?? false,
+      }),
+    }),
+  updateMemory: (
+    memoryId: string,
+    payload: { content?: string; category?: MemoryCategory; pinned?: boolean },
+  ) =>
+    requestJson<MemoryItem>(`/memories/${encodeURIComponent(memoryId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteMemory: (memoryId: string) =>
+    requestJson<{ deleted: boolean }>(`/memories/${encodeURIComponent(memoryId)}`, {
+      method: 'DELETE',
+    }),
+  clearAllMemories: () =>
+    requestJson<{ deleted_count: number }>('/memories', {
       method: 'DELETE',
     }),
 

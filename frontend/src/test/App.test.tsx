@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
@@ -105,10 +105,70 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     window.localStorage.clear();
     let serverSettings = structuredClone(DEFAULT_SETTINGS);
     let serverConversations: Array<{ id: string; updatedAt: string; [k: string]: unknown }> = [];
+    let serverMemories: Array<{
+      id: string;
+      content: string;
+      category: 'fact' | 'preference' | 'project' | 'workflow';
+      pinned: boolean;
+      createdAt: string;
+      updatedAt: string;
+    }> = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.includes('/api/memories/') && init?.method === 'PATCH') {
+          const id = url.split('/api/memories/')[1];
+          const patch = JSON.parse(String(init.body ?? '{}')) as {
+            content?: string;
+            category?: 'fact' | 'preference' | 'project' | 'workflow';
+            pinned?: boolean;
+          };
+          serverMemories = serverMemories.map((m) =>
+            m.id === id ? { ...m, ...patch, updatedAt: new Date().toISOString() } : m,
+          );
+          const updated = serverMemories.find((m) => m.id === id);
+          return new Response(JSON.stringify(updated ?? {}), { status: updated ? 200 : 404 });
+        }
+        if (url.includes('/api/memories/') && init?.method === 'DELETE') {
+          const id = url.split('/api/memories/')[1];
+          serverMemories = serverMemories.filter((m) => m.id !== id);
+          return new Response(JSON.stringify({ deleted: true }), { status: 200 });
+        }
+        if (url.endsWith('/api/memories') && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body ?? '{}')) as {
+            content: string;
+            category?: 'fact' | 'preference' | 'project' | 'workflow';
+            pinned?: boolean;
+          };
+          if (/AIza|password\s*=/.test(body.content)) {
+            return new Response(
+              JSON.stringify({ detail: 'Refusing to save sensitive credentials into Personal Memory.' }),
+              { status: 400 },
+            );
+          }
+          const created = {
+            id: `mem_${serverMemories.length + 1}`,
+            content: body.content.trim(),
+            category: body.category ?? 'fact',
+            pinned: Boolean(body.pinned),
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          serverMemories.unshift(created);
+          return new Response(JSON.stringify(created), { status: 200 });
+        }
+        if (url.endsWith('/api/memories') && init?.method === 'DELETE') {
+          const deleted_count = serverMemories.length;
+          serverMemories = [];
+          return new Response(JSON.stringify({ deleted_count }), { status: 200 });
+        }
+        if (url.includes('/api/memories')) {
+          return new Response(
+            JSON.stringify({ memories: serverMemories, count: serverMemories.length }),
+            { status: 200 },
+          );
+        }
         if (url.endsWith('/api/conversations/sync') && init?.method === 'POST') {
           const body = JSON.parse(String(init.body ?? '{}')) as {
             conversations?: Array<{ id: string; updatedAt: string; [k: string]: unknown }>;
@@ -159,6 +219,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
             ...patch,
             general: { ...serverSettings.general, ...(patch.general ?? {}) },
             ai_models: { ...serverSettings.ai_models, ...(patch.ai_models ?? {}) },
+            memory: { ...serverSettings.memory, ...(patch.memory ?? {}) },
             personalization: {
               ...serverSettings.personalization,
               ...(patch.personalization ?? {}),
@@ -268,6 +329,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
         settings: structuredClone(DEFAULT_SETTINGS),
         providersStatus: READY_GEMINI_STATUS,
         usageStats: EMPTY_USAGE,
+        memories: [],
         checkingProviders: false,
         backendOnline: true,
         syncError: null,
@@ -492,5 +554,62 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     await user.click(screen.getByRole('button', { name: /Confirm Clear/i }));
     expect(await screen.findByText(/0 conversation\(s\) currently stored/i)).toBeInTheDocument();
     expect(useAppStore.getState().conversations).toHaveLength(0);
+  });
+
+  it('supports Personal Memory (/remember, Settings CRUD) and Voice Read-Aloud TTS', async () => {
+    const speakMock = vi.fn();
+    const cancelMock = vi.fn();
+    class MockUtterance {
+      text: string;
+      lang = '';
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+
+    Object.defineProperty(window, 'speechSynthesis', {
+      value: { speak: speakMock, cancel: cancelMock, getVoices: () => [] },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+      value: MockUtterance,
+      configurable: true,
+      writable: true,
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1) Save via /remember chat command cleanly
+    const input = screen.getByLabelText('Message bhaiAI');
+    await user.type(input, '/remember Prefer FastAPI and Tailwind v4');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByText(/Saved to/i)).toBeInTheDocument();
+
+    // 2) Trigger normal AI reply (composer remounts below active message list) and test Read-Aloud (TTS)
+    await user.type(screen.getByLabelText('Message bhaiAI'), 'Summarize clean architecture');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByText(/Gemini reply to/i, {}, { timeout: 4000 })).toBeInTheDocument();
+
+    const listenButtons = screen.getAllByRole('button', { name: 'Read response aloud' });
+    await user.click(listenButtons[listenButtons.length - 1]);
+    expect(speakMock).toHaveBeenCalledTimes(1);
+
+    // 3) Inspect and manage memories inside Settings -> Personal Memory
+    await user.click(screen.getByRole('button', { name: 'Open Profile and Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Personal Memory' }));
+    const settingsDialog = screen.getByRole('dialog', { name: 'Settings' });
+    expect(within(settingsDialog).getByText('Prefer FastAPI and Tailwind v4')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Add personal memory'), 'Uses Windows 11 laptop');
+    await user.click(screen.getByRole('button', { name: /Save Memory/i }));
+    expect(await within(settingsDialog).findByText('Uses Windows 11 laptop')).toBeInTheDocument();
+
+    delete (window as unknown as { speechSynthesis?: unknown }).speechSynthesis;
+    delete (window as unknown as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance;
   });
 });
