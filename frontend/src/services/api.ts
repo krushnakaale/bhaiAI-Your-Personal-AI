@@ -218,6 +218,14 @@ export const api = {
         body: JSON.stringify({ changes }),
       },
     ),
+  createProjectFolder: (projectId: string, path: string) =>
+    requestJson<{ ok: boolean; path: string }>(
+      `/projects/${encodeURIComponent(projectId)}/folders`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ path }),
+      },
+    ),
   getProjectArchiveUrl: (projectId: string) =>
     resolveBackendUrl(`/api/projects/${encodeURIComponent(projectId)}/archive`),
 

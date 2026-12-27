@@ -22,6 +22,7 @@ from app.schemas.chat import (
     ProjectFileDiff,
     ProjectFileProposal,
     ProjectFileResponse,
+    ProjectFolderResponse,
     ProjectItem,
     ProjectTreeEntry,
 )
@@ -191,7 +192,13 @@ class ProjectsRepository:
             raise ProjectWorkspaceError("Project name cannot be empty.", 400)
 
         if payload.root_path and payload.root_path.strip():
-            target_root = Path(payload.root_path.strip()).expanduser().resolve()
+            raw_root = payload.root_path.strip().strip('"').strip("'").strip()
+            if not raw_root:
+                raise ProjectWorkspaceError("Project folder path cannot be empty.", 400)
+            try:
+                target_root = Path(raw_root).expanduser().resolve()
+            except OSError as exc:
+                raise ProjectWorkspaceError(f"Invalid folder path '{raw_root}': {exc}", 400) from exc
         else:
             slug = _slugify(clean_name)
             candidate = (self._projects_base / slug).resolve()
@@ -205,7 +212,13 @@ class ProjectsRepository:
         if not target_root.exists():
             if not payload.create_if_missing:
                 raise ProjectWorkspaceError(f"Directory does not exist: {target_root}", 404)
-            target_root.mkdir(parents=True, exist_ok=True)
+            try:
+                target_root.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise ProjectWorkspaceError(
+                    f"Could not create directory '{target_root}': {exc}",
+                    400,
+                ) from exc
 
         root_str = str(target_root)
         now = _now_iso()
@@ -254,6 +267,26 @@ class ProjectsRepository:
                 session.delete(row)
                 session.commit()
                 return True
+
+    def create_folder(self, project_id: str, rel_path: str) -> ProjectFolderResponse:
+        project = self.get_project(project_id)
+        root = Path(project.rootPath)
+        if not root.is_dir():
+            raise ProjectWorkspaceError("Project root directory missing on disk.", 404)
+        clean_rel, target = _resolve_safe_project_path(root, rel_path)
+        if target.exists() and not target.is_dir():
+            raise ProjectWorkspaceError(
+                f"A file already exists at '{clean_rel}'.",
+                400,
+            )
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ProjectWorkspaceError(
+                f"Could not create folder '{clean_rel}': {exc}",
+                400,
+            ) from exc
+        return ProjectFolderResponse(ok=True, path=clean_rel)
 
     def list_tree(
         self,

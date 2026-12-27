@@ -277,3 +277,12 @@ class ProjectApplyResponse(BaseModel):
     applied_count: int
     backup_dir: str | None = None
     results: list[ProjectFileDiff] = Field(default_factory=list)
+
+
+class ProjectFolderCreateRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=400)
+
+
+class ProjectFolderResponse(BaseModel):
+    ok: bool
+    path: str

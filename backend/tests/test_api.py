@@ -254,7 +254,7 @@ def test_project_workspace_isolation_diff_backup_and_zip_export(tmp_path: Path) 
             "/api/projects",
             json={
                 "name": "Demo Web App",
-                "root_path": str(project_dir),
+                "root_path": f'"{project_dir}"',
                 "description": "Portfolio landing page",
                 "starter_template": "web-app",
             },
@@ -264,12 +264,19 @@ def test_project_workspace_isolation_diff_backup_and_zip_export(tmp_path: Path) 
         pid = proj["id"]
         assert proj["exists"] is True
 
-        # Tree lists starter files
+        # Create a subfolder directly inside the workspace
+        mk = client.post(f"/api/projects/{pid}/folders", json={"path": "src/components"})
+        assert mk.status_code == 200
+        assert mk.json() == {"ok": True, "path": "src/components"}
+        assert (project_dir / "src" / "components").is_dir()
+
+        # Tree lists starter files & created subfolder
         tree_res = client.get(f"/api/projects/{pid}/tree")
         assert tree_res.status_code == 200
         paths = [e["path"] for e in tree_res.json()["entries"]]
         assert "index.html" in paths
         assert "app.js" in paths
+        assert "src/components" in paths
 
         # Traversal & protected filenames must be rejected
         assert client.get(f"/api/projects/{pid}/file", params={"path": "../appdata/bhaiai.db"}).status_code in (400, 403)

@@ -42,6 +42,7 @@ interface ProjectState {
   }) => Promise<ProjectItem>;
   unregisterProject: (projectId: string) => Promise<void>;
   refreshTree: () => Promise<void>;
+  createFolder: (relPath: string) => Promise<boolean>;
   toggleContextFile: (path: string) => void;
   openFile: (path: string) => Promise<void>;
   openDiffPreview: (proposals: ProjectFileProposal[]) => Promise<void>;
@@ -110,30 +111,63 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   createOrOpenProject: async (payload) => {
-    const created = await api.createProject({
-      name: payload.name,
-      root_path: payload.root_path,
-      description: payload.description,
-      starter_template: payload.starter_template ?? 'empty',
-      create_if_missing: true,
-    });
-    set((state) => ({
-      projects: [created, ...state.projects.filter((p) => p.id !== created.id)],
-      workspaceOpen: true,
-      projectError: null,
-    }));
-    await get().selectProject(created.id);
-    return created;
+    set({ projectError: null });
+    try {
+      const created = await api.createProject({
+        name: payload.name,
+        root_path: payload.root_path,
+        description: payload.description,
+        starter_template: payload.starter_template ?? 'empty',
+        create_if_missing: true,
+      });
+      set((state) => ({
+        projects: [created, ...state.projects.filter((p) => p.id !== created.id)],
+        workspaceOpen: true,
+        projectError: null,
+      }));
+      await get().selectProject(created.id);
+      return created;
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not create project folder. Ensure backend is running.';
+      set({ projectError: msg });
+      throw err;
+    }
   },
 
   unregisterProject: async (projectId) => {
-    await api.deleteProject(projectId);
-    const wasActive = get().activeProjectId === projectId;
-    set((state) => ({
-      projects: state.projects.filter((p) => p.id !== projectId),
-    }));
-    if (wasActive) {
-      await get().selectProject(null);
+    set({ projectError: null });
+    try {
+      await api.deleteProject(projectId);
+      const wasActive = get().activeProjectId === projectId;
+      set((state) => ({
+        projects: state.projects.filter((p) => p.id !== projectId),
+      }));
+      if (wasActive) {
+        await get().selectProject(null);
+      }
+    } catch (err) {
+      set({
+        projectError: err instanceof Error ? err.message : 'Could not remove project.',
+      });
+    }
+  },
+
+  createFolder: async (relPath) => {
+    const projectId = get().activeProjectId;
+    if (!projectId) return false;
+    set({ projectError: null });
+    try {
+      await api.createProjectFolder(projectId, relPath.trim());
+      await get().refreshTree();
+      return true;
+    } catch (err) {
+      set({
+        projectError: err instanceof Error ? err.message : 'Could not create folder.',
+      });
+      return false;
     }
   },
 

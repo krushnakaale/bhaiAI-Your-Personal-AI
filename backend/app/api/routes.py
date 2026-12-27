@@ -32,6 +32,8 @@ from app.schemas.chat import (
     ProjectApplyResponse,
     ProjectCreateRequest,
     ProjectFileResponse,
+    ProjectFolderCreateRequest,
+    ProjectFolderResponse,
     ProjectItem,
     ProjectPreviewRequest,
     ProjectPreviewResponse,
@@ -320,6 +322,18 @@ def apply_project_changes(
 ) -> ProjectApplyResponse:
     try:
         return _projects(request).apply_changes(project_id, payload.changes)
+    except ProjectWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/folders", response_model=ProjectFolderResponse)
+def create_project_folder(
+    request: Request,
+    project_id: str,
+    payload: ProjectFolderCreateRequest,
+) -> ProjectFolderResponse:
+    try:
+        return _projects(request).create_folder(project_id, payload.path)
     except ProjectWorkspaceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 

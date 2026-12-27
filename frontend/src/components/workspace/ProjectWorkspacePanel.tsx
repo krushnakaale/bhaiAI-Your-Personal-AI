@@ -39,6 +39,7 @@ export const ProjectWorkspacePanel: React.FC = () => {
     createOrOpenProject,
     unregisterProject,
     refreshTree,
+    createFolder,
     toggleContextFile,
     openFile,
     openDiffPreview,
@@ -56,6 +57,8 @@ export const ProjectWorkspacePanel: React.FC = () => {
   const [showWriteForm, setShowWriteForm] = useState(false);
   const [writePath, setWritePath] = useState('');
   const [writeContent, setWriteContent] = useState('');
+  const [showFolderForm, setShowFolderForm] = useState(false);
+  const [folderPath, setFolderPath] = useState('');
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
@@ -209,7 +212,7 @@ export const ProjectWorkspacePanel: React.FC = () => {
                     style={{ background: 'var(--dia-gradient-cta)' }}
                   >
                     {creating ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
-                    Authorize
+                    Create / Open
                   </button>
                 </div>
               </form>
@@ -302,15 +305,77 @@ export const ProjectWorkspacePanel: React.FC = () => {
                       Files ({tree.filter((t) => t.kind === 'file').length}
                       {treeTruncated ? '+' : ''})
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowWriteForm((s) => !s)}
-                      className="inline-flex cursor-pointer items-center gap-1 text-[11px] hover:underline"
-                      style={{ color: 'var(--dia-accent-text)' }}
-                    >
-                      <Plus size={11} /> New / Edit File
-                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowFolderForm((s) => !s);
+                          setShowWriteForm(false);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] hover:underline"
+                        style={{ color: 'var(--dia-accent-text)' }}
+                      >
+                        <FolderPlus size={11} /> New Folder
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowWriteForm((s) => !s);
+                          setShowFolderForm(false);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] hover:underline"
+                        style={{ color: 'var(--dia-accent-text)' }}
+                      >
+                        <Plus size={11} /> New File
+                      </button>
+                    </div>
                   </div>
+
+                  {showFolderForm && (
+                    <div
+                      className="flex items-center gap-1.5 border-b p-2.5"
+                      style={{ borderColor: 'var(--dia-border-subtle)' }}
+                    >
+                      <input
+                        value={folderPath}
+                        onChange={(e) => setFolderPath(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && folderPath.trim()) {
+                            e.preventDefault();
+                            void createFolder(folderPath).then((ok) => {
+                              if (ok) {
+                                setFolderPath('');
+                                setShowFolderForm(false);
+                              }
+                            });
+                          }
+                        }}
+                        placeholder="Folder path (e.g. src/components)"
+                        aria-label="New folder path"
+                        className="min-w-0 flex-1 rounded border px-2 py-1 text-xs outline-none"
+                        style={{
+                          borderColor: 'var(--dia-border)',
+                          background: 'var(--dia-bg-input)',
+                          fontFamily: 'var(--font-mono)',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={!folderPath.trim()}
+                        onClick={async () => {
+                          const ok = await createFolder(folderPath);
+                          if (ok) {
+                            setFolderPath('');
+                            setShowFolderForm(false);
+                          }
+                        }}
+                        className="cursor-pointer rounded px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                        style={{ background: 'var(--dia-gradient-cta)' }}
+                      >
+                        Create
+                      </button>
+                    </div>
+                  )}
 
                   {showWriteForm && (
                     <div
@@ -372,7 +437,7 @@ export const ProjectWorkspacePanel: React.FC = () => {
                   <div className="max-h-56 divide-y overflow-y-auto" style={{ borderColor: 'var(--dia-border-subtle)' }}>
                     {tree.length === 0 ? (
                       <p className="px-3 py-4 text-center text-xs" style={{ color: 'var(--dia-text-dim)' }}>
-                        Empty directory. Ask AI to create files or click + New / Edit File.
+                        Empty directory. Ask AI to create files or click + New Folder / + New File.
                       </p>
                     ) : (
                       tree.map((entry) => {

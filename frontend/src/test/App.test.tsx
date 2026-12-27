@@ -128,6 +128,14 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.includes('/api/projects/') && url.endsWith('/folders') && init?.method === 'POST') {
+          const pid = url.split('/api/projects/')[1].replace('/folders', '');
+          const body = JSON.parse(String(init.body ?? '{}')) as { path: string };
+          const files = { ...(serverProjectFiles.get(pid) ?? {}) };
+          files[`__DIR__:${body.path}`] = '';
+          serverProjectFiles.set(pid, files);
+          return new Response(JSON.stringify({ ok: true, path: body.path }), { status: 200 });
+        }
         if (url.includes('/api/projects/') && url.endsWith('/tree')) {
           const pid = url.split('/api/projects/')[1].replace('/tree', '');
           const proj = serverProjects.find((p) => p.id === pid);
@@ -135,12 +143,21 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
           return new Response(
             JSON.stringify({
               project: proj,
-              entries: Object.entries(files).map(([path, txt]) => ({
-                path,
-                name: path.split('/').pop(),
-                kind: 'file',
-                size_bytes: txt.length,
-              })),
+              entries: Object.entries(files).map(([path, txt]) =>
+                path.startsWith('__DIR__:')
+                  ? {
+                      path: path.slice(8),
+                      name: path.slice(8).split('/').pop(),
+                      kind: 'dir',
+                      size_bytes: 0,
+                    }
+                  : {
+                      path,
+                      name: path.split('/').pop(),
+                      kind: 'file',
+                      size_bytes: txt.length,
+                    },
+              ),
               truncated: false,
             }),
             { status: 200 },
@@ -758,9 +775,14 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
 
     await user.type(screen.getByLabelText('Project name'), 'demo-site');
     await user.selectOptions(screen.getByLabelText('Project starter template'), 'web-app');
-    await user.click(screen.getByRole('button', { name: /Authorize/i }));
+    await user.click(screen.getByRole('button', { name: /Create \/ Open/i }));
 
     expect(await screen.findByLabelText('Include index.html in AI context')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /New Folder/i }));
+    await user.type(screen.getByLabelText('New folder path'), 'src/components');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('src/components/')).toBeInTheDocument();
+
     await user.click(screen.getByLabelText('Include index.html in AI context'));
     expect(screen.getByText(/Project: demo-site · 1 file\(s\) attached/i)).toBeInTheDocument();
 
