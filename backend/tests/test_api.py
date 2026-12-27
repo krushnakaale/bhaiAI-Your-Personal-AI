@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import io
+import zipfile
 
 from fastapi.testclient import TestClient
 
@@ -242,3 +244,81 @@ def test_personal_memory_crud_sensitive_guard_and_retrieval(tmp_path: Path) -> N
         assert client.get("/api/memories").json()["count"] == 1
         assert client.delete("/api/memories").json() == {"deleted_count": 1}
         assert client.get("/api/memories").json()["count"] == 0
+
+
+def test_project_workspace_isolation_diff_backup_and_zip_export(tmp_path: Path) -> None:
+    project_dir = tmp_path / "authorized_site"
+    app = create_app(data_dir=tmp_path / "appdata")
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/projects",
+            json={
+                "name": "Demo Web App",
+                "root_path": str(project_dir),
+                "description": "Portfolio landing page",
+                "starter_template": "web-app",
+            },
+        )
+        assert created.status_code == 200
+        proj = created.json()
+        pid = proj["id"]
+        assert proj["exists"] is True
+
+        # Tree lists starter files
+        tree_res = client.get(f"/api/projects/{pid}/tree")
+        assert tree_res.status_code == 200
+        paths = [e["path"] for e in tree_res.json()["entries"]]
+        assert "index.html" in paths
+        assert "app.js" in paths
+
+        # Traversal & protected filenames must be rejected
+        assert client.get(f"/api/projects/{pid}/file", params={"path": "../appdata/bhaiai.db"}).status_code in (400, 403)
+        assert client.post(
+            f"/api/projects/{pid}/apply",
+            json={"changes": [{"path": ".env", "content": "SECRET=123"}]},
+        ).status_code == 403
+
+        # Preview diff without modifying disk
+        preview = client.post(
+            f"/api/projects/{pid}/preview",
+            json={
+                "changes": [
+                    {"path": "index.html", "content": "<!doctype html>\n<h1>Updated Demo</h1>\n"},
+                    {"path": "src/helper.js", "content": "export const ready = true;\n"},
+                ]
+            },
+        )
+        assert preview.status_code == 200
+        diffs = {item["path"]: item for item in preview.json()["results"]}
+        assert diffs["index.html"]["action"] == "update"
+        assert "+<h1>Updated Demo</h1>" in diffs["index.html"]["diff"]
+        assert diffs["src/helper.js"]["action"] == "create"
+        assert not (project_dir / "src" / "helper.js").exists()
+
+        # Apply approved changes creates automatic backup of replaced files
+        applied = client.post(
+            f"/api/projects/{pid}/apply",
+            json={
+                "changes": [
+                    {"path": "index.html", "content": "<!doctype html>\n<h1>Updated Demo</h1>\n"},
+                    {"path": "src/helper.js", "content": "export const ready = true;\n"},
+                ]
+            },
+        )
+        assert applied.status_code == 200
+        apply_body = applied.json()
+        assert apply_body["applied_count"] == 2
+        assert apply_body["backup_dir"] is not None
+        assert (project_dir / apply_body["backup_dir"] / "index.html").is_file()
+        assert "<h1>Updated Demo</h1>" in (project_dir / "index.html").read_text(encoding="utf-8")
+
+        # Download ZIP excludes backup directory & exposes real project files
+        zip_res = client.get(f"/api/projects/{pid}/archive")
+        assert zip_res.status_code == 200
+        assert zip_res.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(zip_res.content)) as zf:
+            names = set(zf.namelist())
+            assert {"index.html", "src/helper.js"} <= names
+            assert not any(".bhaiai-backups" in n for n in names)
+
+        assert client.delete(f"/api/projects/{pid}").json() == {"removed": True}

@@ -6,8 +6,10 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { TopNav } from '@/components/layout/TopNav';
 import { FeatureDrawers } from '@/components/modals/FeatureDrawers';
 import { SettingsModal } from '@/components/modals/SettingsModal';
+import { ProjectWorkspacePanel } from '@/components/workspace/ProjectWorkspacePanel';
 import type { ProviderId } from '@/types/bhaiai';
 import { getActiveMessagePath, useAppStore } from '@/state/useAppStore';
+import { useProjectStore } from '@/state/useProjectStore';
 import { applyDiaThemeToDocument, useSettingsStore } from '@/state/useSettingsStore';
 
 export default function App() {
@@ -70,10 +72,27 @@ export default function App() {
     stopGeneration,
   } = useAppStore();
 
+  const {
+    projects,
+    activeProjectId,
+    workspaceOpen,
+    selectedContextPaths,
+    hydrateProjects,
+    toggleWorkspace,
+    selectProject,
+    openDiffPreview,
+  } = useProjectStore();
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) ?? null,
+    [projects, activeProjectId],
+  );
+
   useEffect(() => {
     void hydrate();
     void hydrateConversations();
-  }, [hydrate, hydrateConversations]);
+    void hydrateProjects();
+  }, [hydrate, hydrateConversations, hydrateProjects]);
 
   useEffect(() => {
     syncSelectionWithAvailableModels(
@@ -157,6 +176,9 @@ export default function App() {
       responseStyle={settings.personalization.tone_style}
       isGenerating={isGenerating}
       composerDraftSeed={composerDraftSeed}
+      activeProjectName={activeProject?.name ?? null}
+      projectContextCount={selectedContextPaths.length}
+      onClearProjectContext={() => void selectProject(null)}
       onChangeModel={handleModelSelection}
       onChangeVoiceLanguage={(lang) =>
         void updateSettings({ general: { voice_language: lang } })
@@ -180,6 +202,8 @@ export default function App() {
           autoTitle: settings.general.auto_generate_titles,
           temperature: settings.ai_models.temperature,
           timeoutSec: settings.ai_models.timeout_sec,
+          projectId: activeProject?.id,
+          contextFiles: selectedContextPaths,
           onUsageRecorded: () => void refreshUsage(),
           onRememberFact: async (fact) => {
             await addMemory({ content: fact, category: 'fact' });
@@ -240,6 +264,11 @@ export default function App() {
         onToggleArchive={toggleArchiveConversation}
         onDeleteConversation={deleteConversation}
         onOpenDrawer={(drawer, section) => openDrawer(drawer, section)}
+        onToggleWorkspace={() => {
+          setMobileSidebarOpen(false);
+          toggleWorkspace();
+        }}
+        workspaceOpen={workspaceOpen}
       />
 
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
@@ -266,6 +295,9 @@ export default function App() {
           onTogglePin={togglePinConversation}
           onToggleArchive={toggleArchiveConversation}
           onDeleteConversation={deleteConversation}
+          workspaceOpen={workspaceOpen}
+          activeProjectName={activeProject?.name ?? null}
+          onToggleWorkspace={toggleWorkspace}
         />
 
         {chatError && (
@@ -300,6 +332,7 @@ export default function App() {
                   category: role === 'user' ? 'preference' : 'fact',
                 });
               }}
+              onApplyProjectProposals={(proposals) => openDiffPreview(proposals)}
               onEditAndResend={(nodeId, newContent) =>
                 void editAndResend({
                   userNodeId: nodeId,
@@ -308,6 +341,8 @@ export default function App() {
                   availableModels: providersStatus.models,
                   temperature: settings.ai_models.temperature,
                   timeoutSec: settings.ai_models.timeout_sec,
+                  projectId: activeProject?.id,
+                  contextFiles: selectedContextPaths,
                   onUsageRecorded: () => void refreshUsage(),
                 })
               }
@@ -319,6 +354,8 @@ export default function App() {
                   availableModels: providersStatus.models,
                   temperature: settings.ai_models.temperature,
                   timeoutSec: settings.ai_models.timeout_sec,
+                  projectId: activeProject?.id,
+                  contextFiles: selectedContextPaths,
                   onUsageRecorded: () => void refreshUsage(),
                 })
               }
@@ -344,6 +381,8 @@ export default function App() {
           </>
         )}
       </div>
+
+      <ProjectWorkspacePanel />
 
       {activeDrawer === 'settings' && (
         <SettingsModal

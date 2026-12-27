@@ -61,6 +61,44 @@ export interface MemoriesListResponse {
   count: number;
 }
 
+export type ProjectTemplate = 'empty' | 'python-fastapi' | 'web-app';
+
+export interface ProjectItem {
+  id: string;
+  name: string;
+  rootPath: string;
+  description: string;
+  exists: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectTreeEntry {
+  path: string;
+  name: string;
+  kind: 'file' | 'dir';
+  size_bytes: number;
+}
+
+export interface ProjectFileProposal {
+  path: string;
+  content: string;
+}
+
+export interface ProjectFileDiff {
+  path: string;
+  action: 'create' | 'update' | 'unchanged';
+  diff: string;
+  size_bytes: number;
+}
+
+export interface ProjectApplyResponse {
+  ok: boolean;
+  applied_count: number;
+  backup_dir?: string | null;
+  results: ProjectFileDiff[];
+}
+
 export interface BhaiAISettings {
   general: {
     auto_generate_titles: boolean;

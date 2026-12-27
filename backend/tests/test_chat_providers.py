@@ -866,3 +866,45 @@ def test_groq_and_openrouter_discovery_streaming_fallback_and_guard(tmp_path: Pa
             assert client.delete("/api/providers/openrouter/key").json()["removed"] is True
     finally:
         server.shutdown()
+
+
+def test_project_workspace_context_injected_into_chat_stream(tmp_path: Path, monkeypatch) -> None:
+    state = _MockGeminiState()
+    server, port = _start_mock_gemini_server(state)
+    monkeypatch.setenv("BHAIAI_GEMINI_BASE_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    try:
+        app = create_app(data_dir=tmp_path / "appdata")
+        with TestClient(app) as client:
+            client.post(
+                "/api/providers/gemini/verify",
+                json={"api_key": state.valid_gemini_key, "save": True},
+            )
+            proj = client.post(
+                "/api/projects",
+                json={
+                    "name": "FastAPI Workspace",
+                    "root_path": str(tmp_path / "api_proj"),
+                    "starter_template": "python-fastapi",
+                },
+            ).json()
+
+            stream_res = client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "gemini",
+                    "model_id": "gemini-2.5-flash",
+                    "project_id": proj["id"],
+                    "context_files": ["app/main.py"],
+                    "messages": [{"role": "user", "content": "Add a version endpoint"}],
+                },
+            )
+            assert stream_res.status_code == 200
+            assert state.last_gemini_body is not None
+            sys_txt = state.last_gemini_body["systemInstruction"]["parts"][0]["text"]
+            assert "Authorized Active Project Workspace:" in sys_txt
+            assert "Workspace Tree:" in sys_txt
+            assert "File `app/main.py`:" in sys_txt
+            assert 'app = FastAPI(title="FastAPI Workspace")' in sys_txt
+    finally:
+        server.shutdown()

@@ -87,6 +87,8 @@ class ChatStreamRequest(BaseModel):
     response_style: ToneStyle | None = None
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     timeout_sec: float | None = Field(default=None, ge=5.0, le=300.0)
+    project_id: str | None = Field(default=None, max_length=64)
+    context_files: list[str] = Field(default_factory=list, max_length=12)
 
 
 class ModelUsageSummary(BaseModel):
@@ -202,3 +204,76 @@ class MemoryItem(BaseModel):
 class MemoriesListResponse(BaseModel):
     memories: list[MemoryItem] = Field(default_factory=list)
     count: int = 0
+
+
+ProjectTemplate = Literal["empty", "python-fastapi", "web-app"]
+
+
+class ProjectCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    root_path: str | None = Field(default=None, max_length=500)
+    description: str = Field(default="", max_length=1000)
+    create_if_missing: bool = True
+    starter_template: ProjectTemplate = "empty"
+
+
+class ProjectItem(BaseModel):
+    id: str
+    name: str
+    rootPath: str
+    description: str = ""
+    exists: bool = True
+    createdAt: str
+    updatedAt: str
+
+
+class ProjectsListResponse(BaseModel):
+    projects: list[ProjectItem] = Field(default_factory=list)
+    count: int = 0
+
+
+class ProjectTreeEntry(BaseModel):
+    path: str
+    name: str
+    kind: Literal["file", "dir"]
+    size_bytes: int = 0
+
+
+class ProjectTreeResponse(BaseModel):
+    project: ProjectItem
+    entries: list[ProjectTreeEntry] = Field(default_factory=list)
+    truncated: bool = False
+
+
+class ProjectFileResponse(BaseModel):
+    path: str
+    content: str
+    size_bytes: int
+    truncated: bool = False
+
+
+class ProjectFileProposal(BaseModel):
+    path: str = Field(min_length=1, max_length=400)
+    content: str = Field(max_length=500_000)
+
+
+class ProjectPreviewRequest(BaseModel):
+    changes: list[ProjectFileProposal] = Field(min_length=1, max_length=40)
+
+
+class ProjectFileDiff(BaseModel):
+    path: str
+    action: Literal["create", "update", "unchanged"]
+    diff: str
+    size_bytes: int
+
+
+class ProjectPreviewResponse(BaseModel):
+    results: list[ProjectFileDiff] = Field(default_factory=list)
+
+
+class ProjectApplyResponse(BaseModel):
+    ok: bool
+    applied_count: int
+    backup_dir: str | None = None
+    results: list[ProjectFileDiff] = Field(default_factory=list)

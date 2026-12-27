@@ -9,6 +9,7 @@ import type {
   ImageQuality,
   ImageStylePreset,
   MessageNode,
+  ProjectFileProposal,
   VoiceLanguage,
 } from '@/types/bhaiai';
 
@@ -19,6 +20,7 @@ interface MessageListProps {
   isGenerating: boolean;
   voiceLanguage?: VoiceLanguage;
   onSaveMemory?: (content: string, role: 'user' | 'assistant') => Promise<void>;
+  onApplyProjectProposals?: (proposals: ProjectFileProposal[]) => Promise<void>;
   onEditAndResend: (nodeId: string, newContent: string) => void;
   onSwitchBranch: (nodeId: string, dir: -1 | 1) => void;
   onRegenerate: (nodeId: string) => void;
@@ -38,6 +40,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   isGenerating,
   voiceLanguage = 'en-IN',
   onSaveMemory,
+  onApplyProjectProposals,
   onEditAndResend,
   onSwitchBranch,
   onRegenerate,
@@ -96,6 +99,7 @@ export const MessageList: React.FC<MessageListProps> = ({
               onCopy={handleCopy}
               onToggleSpeak={speech.toggleSpeak}
               onSaveMemory={onSaveMemory}
+              onApplyProjectProposals={onApplyProjectProposals}
               onEditAndResend={onEditAndResend}
               onSwitchBranch={onSwitchBranch}
               onRegenerate={onRegenerate}

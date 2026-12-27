@@ -1,7 +1,7 @@
 # bhaiAI — Functional Status (Single Source of Truth)
 
-**Last Updated:** 2026-12-26  
-**Current Active Milestone:** **Personal Memory System + Voice Read-Aloud TTS + Multi-Provider Cloud AI**  
+**Last Updated:** 2026-12-27  
+**Current Active Milestone:** **Authorized Project Workspace & Safe Diff/Apply + Personal Memory + Voice TTS + Multi-Provider Cloud AI**  
 **Architecture Constraint:** Cloud-based AI only (Ollama & local model downloads removed).
 
 ---
@@ -18,6 +18,7 @@
 | **SQLite Conversation Sync** | Backend History & Migration | **Implemented & Tested** | Non-temporary conversation trees persisted in backend SQLite (`conversations` table) via `GET/DELETE /api/conversations`, `POST /api/conversations/sync`, and `PUT/DELETE /api/conversations/{id}` with `localStorage` offline cache migration and Data Management clear control. |
 | **Personal Memory System** | Persistent Memory & Retrieval | **Implemented & Tested** | SQLite `memories` table with sensitive-credential blocking, pinned + keyword-ranked context retrieval injected across Gemini/Groq/OpenRouter system prompts, `/remember <fact>` chat command, 1-click Save-to-Memory message actions, and Settings **Personal Memory** CRUD/export UI. |
 | **Voice Assistant (STT + TTS)** | Multilingual Speech I/O | **Implemented & Tested** | English (`en-IN`/`en-US`), Hindi (`hi-IN`), and Marathi (`mr-IN`) voice dictation/search plus interruptible Markdown-cleaned Text-to-Speech **Listen / Stop** read-aloud on assistant messages. |
+| **Developer Project Workspace** | Sandboxed Code & Diff Assistant | **Implemented & Tested** | Collapsible workspace drawer (`Developer Workspace`), authorized local project registration + starter templates (`empty`, `python-fastapi`, `web-app`), traversal/secret-blocked file explorer, pinned file AI prompt context injection, chat code-proposal extractor (`Apply N file(s)`), unified diff preview modal with automatic `.bhaiai-backups` snapshots, and `.zip` archive download. |
 
 ---
 

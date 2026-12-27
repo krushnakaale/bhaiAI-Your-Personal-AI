@@ -8,6 +8,7 @@ import {
   useSettingsStore,
 } from '@/state/useSettingsStore';
 import { getActiveMessagePath, detectImageGenerationIntent, useAppStore } from '@/state/useAppStore';
+import { useProjectStore } from '@/state/useProjectStore';
 import type { ProvidersStatusResponse, UsageStatsResponse } from '@/types/bhaiai';
 
 const READY_GEMINI_STATUS: ProvidersStatusResponse = {
@@ -105,6 +106,16 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     window.localStorage.clear();
     let serverSettings = structuredClone(DEFAULT_SETTINGS);
     let serverConversations: Array<{ id: string; updatedAt: string; [k: string]: unknown }> = [];
+    const serverProjects: Array<{
+      id: string;
+      name: string;
+      rootPath: string;
+      description: string;
+      exists: boolean;
+      createdAt: string;
+      updatedAt: string;
+    }> = [];
+    const serverProjectFiles = new Map<string, Record<string, string>>();
     let serverMemories: Array<{
       id: string;
       content: string;
@@ -117,6 +128,110 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.includes('/api/projects/') && url.endsWith('/tree')) {
+          const pid = url.split('/api/projects/')[1].replace('/tree', '');
+          const proj = serverProjects.find((p) => p.id === pid);
+          const files = serverProjectFiles.get(pid) ?? {};
+          return new Response(
+            JSON.stringify({
+              project: proj,
+              entries: Object.entries(files).map(([path, txt]) => ({
+                path,
+                name: path.split('/').pop(),
+                kind: 'file',
+                size_bytes: txt.length,
+              })),
+              truncated: false,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/api/projects/') && url.includes('/file?')) {
+          const pid = url.split('/api/projects/')[1].split('/file')[0];
+          const parsed = new URL(url, 'http://127.0.0.1');
+          const filePath = parsed.searchParams.get('path') ?? '';
+          const files = serverProjectFiles.get(pid) ?? {};
+          return new Response(
+            JSON.stringify({
+              path: filePath,
+              content: files[filePath] ?? '',
+              size_bytes: (files[filePath] ?? '').length,
+              truncated: false,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/api/projects/') && url.endsWith('/preview') && init?.method === 'POST') {
+          const pid = url.split('/api/projects/')[1].replace('/preview', '');
+          const files = serverProjectFiles.get(pid) ?? {};
+          const body = JSON.parse(String(init.body ?? '{}')) as {
+            changes?: Array<{ path: string; content: string }>;
+          };
+          const results = (body.changes ?? []).map((ch) => ({
+            path: ch.path,
+            action: ch.path in files ? 'update' : 'create',
+            diff: `--- a/${ch.path}\n+++ b/${ch.path}\n+${ch.content}`,
+            size_bytes: ch.content.length,
+          }));
+          return new Response(JSON.stringify({ results }), { status: 200 });
+        }
+        if (url.includes('/api/projects/') && url.endsWith('/apply') && init?.method === 'POST') {
+          const pid = url.split('/api/projects/')[1].replace('/apply', '');
+          const files = { ...(serverProjectFiles.get(pid) ?? {}) };
+          const body = JSON.parse(String(init.body ?? '{}')) as {
+            changes?: Array<{ path: string; content: string }>;
+          };
+          const results = (body.changes ?? []).map((ch) => {
+            const action = ch.path in files ? 'update' : 'create';
+            files[ch.path] = ch.content;
+            return {
+              path: ch.path,
+              action,
+              diff: `+${ch.content}`,
+              size_bytes: ch.content.length,
+            };
+          });
+          serverProjectFiles.set(pid, files);
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              applied_count: results.length,
+              backup_dir: '.bhaiai-backups/test',
+              results,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/projects') && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body ?? '{}')) as {
+            name: string;
+            starter_template?: string;
+          };
+          const pid = `proj_${serverProjects.length + 1}`;
+          const created = {
+            id: pid,
+            name: body.name,
+            rootPath: `E:/tmp/${body.name}`,
+            description: '',
+            exists: true,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          serverProjects.unshift(created);
+          serverProjectFiles.set(
+            pid,
+            body.starter_template === 'web-app'
+              ? { 'index.html': '<h1>Initial</h1>\n', 'app.js': 'console.log(1);\n' }
+              : {},
+          );
+          return new Response(JSON.stringify(created), { status: 200 });
+        }
+        if (url.endsWith('/api/projects')) {
+          return new Response(
+            JSON.stringify({ projects: serverProjects, count: serverProjects.length }),
+            { status: 200 },
+          );
+        }
         if (url.includes('/api/memories/') && init?.method === 'PATCH') {
           const id = url.split('/api/memories/')[1];
           const patch = JSON.parse(String(init.body ?? '{}')) as {
@@ -288,11 +403,15 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
           const body = JSON.parse(String(init?.body ?? '{}')) as {
             provider_id?: string;
             model_id?: string;
+            project_id?: string;
             messages?: Array<{ role: string; content: string }>;
           };
           const pid = body.provider_id ?? 'gemini';
           const mid = body.model_id ?? 'gemini-2.5-flash';
           const lastUser = body.messages?.[body.messages.length - 1]?.content ?? '';
+          const replyText = body.project_id
+            ? `Updated file for project:\n\n\`\`\`html path="index.html"\n<h1>Project Built</h1>\n\`\`\``
+            : `${pid === 'groq' ? 'Groq' : 'Gemini'} reply to **${lastUser}**\n\n\`\`\`python\nprint("ok")\n\`\`\``;
           return new Response(
             makeSseStream([
               {
@@ -306,7 +425,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
               {
                 event: 'delta',
                 data: {
-                  text: `${pid === 'groq' ? 'Groq' : 'Gemini'} reply to **${lastUser}**\n\n\`\`\`python\nprint("ok")\n\`\`\``,
+                  text: replyText,
                 },
               },
               {
@@ -348,6 +467,23 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
         isGenerating: false,
         chatError: null,
         composerDraftSeed: null,
+      });
+      useProjectStore.setState({
+        projects: [],
+        activeProjectId: null,
+        workspaceOpen: false,
+        tree: [],
+        treeTruncated: false,
+        selectedContextPaths: [],
+        viewedFilePath: null,
+        viewedFileContent: '',
+        loadingTree: false,
+        projectError: null,
+        pendingProposals: [],
+        previewDiffs: [],
+        diffModalOpen: false,
+        applyingChanges: false,
+        lastApplyResult: null,
       });
     });
   });
@@ -611,5 +747,31 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
 
     delete (window as unknown as { speechSynthesis?: unknown }).speechSynthesis;
     delete (window as unknown as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance;
+  });
+
+  it('opens Developer Project Workspace, pins file context, and previews/applies code diffs from AI chat', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Developer Workspace' }));
+    expect(screen.getByRole('complementary', { name: 'Developer Project Workspace' })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Project name'), 'demo-site');
+    await user.selectOptions(screen.getByLabelText('Project starter template'), 'web-app');
+    await user.click(screen.getByRole('button', { name: /Authorize/i }));
+
+    expect(await screen.findByLabelText('Include index.html in AI context')).toBeInTheDocument();
+    await user.click(screen.getByLabelText('Include index.html in AI context'));
+    expect(screen.getByText(/Project: demo-site · 1 file\(s\) attached/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Message bhaiAI'), 'Upgrade landing heading');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByRole('button', { name: 'Review and apply 1 file changes' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Review and apply 1 file changes' }));
+    expect(await screen.findByRole('dialog', { name: 'Review and Apply Project Changes' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Approve & Apply Changes/i }));
+
+    expect(await screen.findByText(/Applied 1 file change\(s\)/i)).toBeInTheDocument();
   });
 });

@@ -29,6 +29,14 @@ from app.schemas.chat import (
     MemoryItem,
     MemoryUpdateRequest,
     PollinationsStatusResponse,
+    ProjectApplyResponse,
+    ProjectCreateRequest,
+    ProjectFileResponse,
+    ProjectItem,
+    ProjectPreviewRequest,
+    ProjectPreviewResponse,
+    ProjectsListResponse,
+    ProjectTreeResponse,
     ProviderId,
     ProvidersStatusResponse,
     UsageStatsResponse,
@@ -47,6 +55,7 @@ from app.services.images import (
     probe_pollinations_key,
 )
 from app.services.memory_repo import MemoryRepository
+from app.services.projects_repo import ProjectWorkspaceError, ProjectsRepository
 from app.services.providers import (
     ActiveStreamRegistry,
     get_live_providers_status,
@@ -83,6 +92,10 @@ def _conversations(request: Request) -> ConversationsRepository:
 
 def _memories(request: Request) -> MemoryRepository:
     return request.app.state.memory_repo
+
+
+def _projects(request: Request) -> ProjectsRepository:
+    return request.app.state.projects_repo
 
 
 def _sse_line(event: str, payload: dict[str, Any]) -> str:
@@ -243,6 +256,85 @@ def delete_memory(request: Request, memory_id: str) -> dict[str, bool]:
 def clear_memories(request: Request) -> dict[str, int]:
     deleted_count = _memories(request).clear_all()
     return {"deleted_count": deleted_count}
+
+
+@router.get("/projects", response_model=ProjectsListResponse)
+def list_projects(request: Request) -> ProjectsListResponse:
+    items = _projects(request).list_projects()
+    return ProjectsListResponse(projects=items, count=len(items))
+
+
+@router.post("/projects", response_model=ProjectItem)
+def create_or_open_project(request: Request, payload: ProjectCreateRequest) -> ProjectItem:
+    try:
+        return _projects(request).create_project(payload)
+    except ProjectWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.delete("/projects/{project_id}")
+def delete_project(request: Request, project_id: str) -> dict[str, bool]:
+    removed = _projects(request).delete_project(project_id)
+    return {"removed": removed}
+
+
+@router.get("/projects/{project_id}/tree", response_model=ProjectTreeResponse)
+def project_tree(request: Request, project_id: str) -> ProjectTreeResponse:
+    try:
+        project, entries, truncated = _projects(request).list_tree(project_id)
+        return ProjectTreeResponse(project=project, entries=entries, truncated=truncated)
+    except ProjectWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/file", response_model=ProjectFileResponse)
+def read_project_file(
+    request: Request,
+    project_id: str,
+    path: str = Query(min_length=1, max_length=400),
+) -> ProjectFileResponse:
+    try:
+        return _projects(request).read_file(project_id, path)
+    except ProjectWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/preview", response_model=ProjectPreviewResponse)
+def preview_project_changes(
+    request: Request,
+    project_id: str,
+    payload: ProjectPreviewRequest,
+) -> ProjectPreviewResponse:
+    try:
+        results = _projects(request).preview_changes(project_id, payload.changes)
+        return ProjectPreviewResponse(results=results)
+    except ProjectWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/apply", response_model=ProjectApplyResponse)
+def apply_project_changes(
+    request: Request,
+    project_id: str,
+    payload: ProjectPreviewRequest,
+) -> ProjectApplyResponse:
+    try:
+        return _projects(request).apply_changes(project_id, payload.changes)
+    except ProjectWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/archive")
+def download_project_archive(request: Request, project_id: str) -> Response:
+    try:
+        filename, archive_bytes = _projects(request).build_zip_archive(project_id)
+    except ProjectWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return Response(
+        content=archive_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/providers/status", response_model=ProvidersStatusResponse)
@@ -562,6 +654,16 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
         )
         memory_snippets = [f"[{m.category}] {m.content}" for m in matched_memories]
 
+    project_context: str | None = None
+    if payload.project_id:
+        try:
+            project_context = _projects(request).build_context_snippet(
+                payload.project_id,
+                payload.context_files,
+            )
+        except ProjectWorkspaceError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
     async def event_generator() -> AsyncIterator[str]:
         active_model_id = payload.model_id
         try:
@@ -585,6 +687,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                     cancel_event=cancel_event,
                     response_style=payload.response_style,
                     memory_snippets=memory_snippets,
+                    project_context=project_context,
                     upload_store=_uploads(request),
                     http_client=request.app.state.http_client,
                 )
@@ -600,6 +703,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                     cancel_event=cancel_event,
                     response_style=payload.response_style,
                     memory_snippets=memory_snippets,
+                    project_context=project_context,
                     upload_store=_uploads(request),
                     http_client=request.app.state.http_client,
                 )

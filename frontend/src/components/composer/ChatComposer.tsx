@@ -115,6 +115,9 @@ interface ChatComposerProps {
   responseStyle: ToneStyle;
   isGenerating: boolean;
   composerDraftSeed?: ComposerDraftSeed | null;
+  activeProjectName?: string | null;
+  projectContextCount?: number;
+  onClearProjectContext?: () => void;
   onChangeModel: (providerId: ProviderId, modelId: string) => void;
   onChangeVoiceLanguage: (lang: VoiceLanguage) => void;
   onChangeResponseStyle: (style: ToneStyle) => void;
@@ -156,6 +159,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   responseStyle,
   isGenerating,
   composerDraftSeed,
+  activeProjectName = null,
+  projectContextCount = 0,
+  onClearProjectContext,
   onChangeModel,
   onChangeVoiceLanguage,
   onChangeResponseStyle,
@@ -636,6 +642,32 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 </button>
               </div>
             ))}
+          </div>
+        )}
+
+        {activeProjectName && (
+          <div
+            className="mb-2 flex items-center justify-between gap-2 rounded-[var(--dia-radius-control)] border px-2.5 py-1 text-[11px]"
+            style={{
+              borderColor: 'var(--dia-accent-border)',
+              background: 'var(--dia-accent-soft)',
+              color: 'var(--dia-accent-text)',
+            }}
+          >
+            <span className="truncate" style={{ fontFamily: 'var(--font-mono)' }}>
+              Project: {activeProjectName}
+              {projectContextCount > 0 ? ` · ${projectContextCount} file(s) attached` : ' · workspace tree linked'}
+            </span>
+            {onClearProjectContext && (
+              <button
+                type="button"
+                onClick={onClearProjectContext}
+                aria-label="Detach active project from chat"
+                className="cursor-pointer hover:opacity-75"
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
         )}
 

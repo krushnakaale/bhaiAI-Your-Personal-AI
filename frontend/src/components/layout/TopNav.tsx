@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Cloud,
+  FolderCode,
   Info,
   Loader2,
   Lock,
@@ -47,6 +48,9 @@ interface TopNavProps {
   onTogglePin: (id: string) => void;
   onToggleArchive: (id: string) => void;
   onDeleteConversation: (id: string) => void;
+  workspaceOpen?: boolean;
+  activeProjectName?: string | null;
+  onToggleWorkspace?: () => void;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -68,6 +72,9 @@ export const TopNav: React.FC<TopNavProps> = ({
   onTogglePin,
   onToggleArchive,
   onDeleteConversation,
+  workspaceOpen = false,
+  activeProjectName = null,
+  onToggleWorkspace,
 }) => {
   const [modelOpen, setModelOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -319,6 +326,29 @@ export const TopNav: React.FC<TopNavProps> = ({
       )}
 
       <div className="flex shrink-0 items-center gap-1">
+        {onToggleWorkspace && (
+          <button
+            type="button"
+            onClick={onToggleWorkspace}
+            aria-pressed={workspaceOpen}
+            aria-label="Toggle developer workspace"
+            title={activeProjectName ? `Workspace: ${activeProjectName}` : 'Open Developer Workspace'}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-2 py-1.5 text-xs transition hover:bg-white/10"
+            style={{
+              borderColor: workspaceOpen || activeProjectName ? 'var(--dia-accent-border)' : 'transparent',
+              background: workspaceOpen ? 'var(--dia-accent-soft)' : 'transparent',
+              color: workspaceOpen || activeProjectName ? 'var(--dia-accent)' : 'var(--dia-text-secondary)',
+            }}
+          >
+            <FolderCode size={16} />
+            {activeProjectName && (
+              <span className="hidden sm:inline max-w-[96px] truncate text-[11px] font-medium">
+                {activeProjectName}
+              </span>
+            )}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => onOpenDrawer('info')}

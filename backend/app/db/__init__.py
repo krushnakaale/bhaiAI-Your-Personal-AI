@@ -77,6 +77,19 @@ class MemoryRecord(Base):
     updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class ProjectRecord(Base):
+    """Registered authorized local project workspace stored in SQLite."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    root_path: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 def create_db_session_factory(db_path: Path | None = None) -> sessionmaker[Session]:
     """Create a SQLAlchemy engine and ensure schema tables exist."""
     target = db_path or get_db_path()

@@ -12,6 +12,12 @@ import type {
   MemoryCategory,
   MemoryItem,
   PollinationsStatusResponse,
+  ProjectApplyResponse,
+  ProjectFileDiff,
+  ProjectFileProposal,
+  ProjectItem,
+  ProjectTemplate,
+  ProjectTreeEntry,
   ProviderId,
   ProvidersStatusResponse,
   TokenUsage,
@@ -79,6 +85,8 @@ export interface StreamChatParams {
   responseStyle?: ToneStyle;
   temperature?: number;
   timeoutSec?: number;
+  projectId?: string;
+  contextFiles?: string[];
 }
 
 export interface StreamChatCallbacks {
@@ -164,6 +172,54 @@ export const api = {
     requestJson<{ deleted_count: number }>('/memories', {
       method: 'DELETE',
     }),
+
+  listProjects: () =>
+    requestJson<{ projects: ProjectItem[]; count: number }>('/projects', {
+      cache: 'no-store',
+    }),
+  createProject: (payload: {
+    name: string;
+    root_path?: string;
+    description?: string;
+    create_if_missing?: boolean;
+    starter_template?: ProjectTemplate;
+  }) =>
+    requestJson<ProjectItem>('/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteProject: (projectId: string) =>
+    requestJson<{ removed: boolean }>(`/projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+    }),
+  getProjectTree: (projectId: string) =>
+    requestJson<{ project: ProjectItem; entries: ProjectTreeEntry[]; truncated: boolean }>(
+      `/projects/${encodeURIComponent(projectId)}/tree`,
+      { cache: 'no-store' },
+    ),
+  readProjectFile: (projectId: string, path: string) =>
+    requestJson<{ path: string; content: string; size_bytes: number; truncated: boolean }>(
+      `/projects/${encodeURIComponent(projectId)}/file?path=${encodeURIComponent(path)}`,
+      { cache: 'no-store' },
+    ),
+  previewProjectChanges: (projectId: string, changes: ProjectFileProposal[]) =>
+    requestJson<{ results: ProjectFileDiff[] }>(
+      `/projects/${encodeURIComponent(projectId)}/preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ changes }),
+      },
+    ),
+  applyProjectChanges: (projectId: string, changes: ProjectFileProposal[]) =>
+    requestJson<ProjectApplyResponse>(
+      `/projects/${encodeURIComponent(projectId)}/apply`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ changes }),
+      },
+    ),
+  getProjectArchiveUrl: (projectId: string) =>
+    resolveBackendUrl(`/api/projects/${encodeURIComponent(projectId)}/archive`),
 
   getProvidersStatus: () =>
     requestJson<ProvidersStatusResponse>('/providers/status', { cache: 'no-store' }),
@@ -313,6 +369,8 @@ export const api = {
         response_style: params.responseStyle,
         temperature: params.temperature,
         timeout_sec: params.timeoutSec ?? 60,
+        project_id: params.projectId,
+        context_files: params.contextFiles ?? [],
       }),
       signal,
     });

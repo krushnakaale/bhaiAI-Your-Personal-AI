@@ -10,6 +10,7 @@ import {
   FileAudio,
   FileCode2,
   FileText,
+  FolderGit2,
   Loader2,
   Pencil,
   RotateCcw,
@@ -22,12 +23,14 @@ import {
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { resolveBackendUrl } from '@/services/api';
+import { extractCodeFileProposals } from '@/utils/projectProposals';
 import type {
   ChatAttachment,
   ImageAspectRatio,
   ImageQuality,
   ImageStylePreset,
   MessageNode,
+  ProjectFileProposal,
 } from '@/types/bhaiai';
 
 function formatAttachmentBytes(bytes: number): string {
@@ -46,6 +49,7 @@ interface MessageItemProps {
   onCopy: (content: string) => void;
   onToggleSpeak?: (nodeId: string, content: string) => void;
   onSaveMemory?: (content: string, role: 'user' | 'assistant') => Promise<void>;
+  onApplyProjectProposals?: (proposals: ProjectFileProposal[]) => Promise<void>;
   onEditAndResend: (nodeId: string, newContent: string) => void;
   onSwitchBranch: (nodeId: string, dir: -1 | 1) => void;
   onRegenerate: (nodeId: string) => void;
@@ -68,6 +72,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onCopy,
   onToggleSpeak,
   onSaveMemory,
+  onApplyProjectProposals,
   onEditAndResend,
   onSwitchBranch,
   onRegenerate,
@@ -360,6 +365,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const isStreaming = node.status === 'streaming';
   const isError = node.status === 'error';
   const isCancelled = node.status === 'cancelled';
+  const fileProposals =
+    !isStreaming && node.content ? extractCodeFileProposals(node.content) : [];
 
   return (
     <div className="group flex items-start gap-3.5" data-message-role="assistant">
@@ -631,6 +638,24 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               >
                 {memorySaved ? <Check size={13} /> : <Brain size={13} />}
                 <span className="text-[11px]">{memorySaved ? 'Saved' : 'Remember'}</span>
+              </button>
+            )}
+
+            {onApplyProjectProposals && fileProposals.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void onApplyProjectProposals(fileProposals)}
+                title={`Preview diffs and apply ${fileProposals.length} proposed file(s) to Project Workspace`}
+                aria-label={`Review and apply ${fileProposals.length} file changes`}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs transition hover:bg-white/10"
+                style={{
+                  borderColor: 'var(--dia-accent-border)',
+                  background: 'var(--dia-accent-soft)',
+                  color: 'var(--dia-accent-text)',
+                }}
+              >
+                <FolderGit2 size={13} />
+                <span className="text-[11px]">Apply {fileProposals.length} file(s)</span>
               </button>
             )}
 

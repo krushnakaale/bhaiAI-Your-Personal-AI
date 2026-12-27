@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Archive,
   Check,
+  FolderCode,
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
@@ -32,6 +33,8 @@ interface SidebarProps {
   onToggleArchive: (id: string) => void;
   onDeleteConversation: (id: string) => void;
   onOpenDrawer: (drawer: ActiveDrawer, section?: SettingsSectionId) => void;
+  onToggleWorkspace?: () => void;
+  workspaceOpen?: boolean;
 }
 
 function groupConversationsByTime(items: Conversation[]): Array<{
@@ -243,6 +246,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleArchive,
   onDeleteConversation,
   onOpenDrawer,
+  onToggleWorkspace,
+  workspaceOpen = false,
 }) => {
   const visibleConversations = useMemo(
     () =>
@@ -352,6 +357,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
             Ctrl+K
           </kbd>
         </button>
+
+        {onToggleWorkspace && (
+          <button
+            type="button"
+            onClick={onToggleWorkspace}
+            className="flex w-full cursor-pointer items-center justify-between rounded-[var(--dia-radius-control)] px-2.5 py-2 text-[13px] transition hover:bg-white/8"
+            style={{
+              background: workspaceOpen ? 'var(--dia-accent-soft)' : 'transparent',
+              color: workspaceOpen ? 'var(--dia-accent-text)' : 'var(--dia-text-secondary)',
+            }}
+          >
+            <span className="flex items-center gap-2.5">
+              <FolderCode size={16} style={{ color: workspaceOpen ? 'var(--dia-accent)' : undefined }} />
+              <span>Developer Workspace</span>
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Pinned + Recent + History */}

@@ -247,6 +247,8 @@ interface AppState {
     autoTitle?: boolean;
     temperature?: number;
     timeoutSec?: number;
+    projectId?: string;
+    contextFiles?: string[];
     onUsageRecorded?: () => void;
     onRememberFact?: (fact: string) => Promise<void>;
   }) => Promise<void>;
@@ -256,6 +258,8 @@ interface AppState {
     availableModels: LiveModelItem[];
     temperature?: number;
     timeoutSec?: number;
+    projectId?: string;
+    contextFiles?: string[];
     onUsageRecorded?: () => void;
     onRememberFact?: (fact: string) => Promise<void>;
   }) => Promise<void>;
@@ -266,6 +270,8 @@ interface AppState {
     availableModels: LiveModelItem[];
     temperature?: number;
     timeoutSec?: number;
+    projectId?: string;
+    contextFiles?: string[];
     onUsageRecorded?: () => void;
     onRememberFact?: (fact: string) => Promise<void>;
   }) => Promise<void>;
@@ -332,6 +338,8 @@ export const useAppStore = create<AppState>((set, get) => {
     responseStyle?: ToneStyle;
     temperature?: number;
     timeoutSec?: number;
+    projectId?: string;
+    contextFiles?: string[];
     onUsageRecorded?: () => void;
   }) => {
     activeAbortController?.abort();
@@ -352,6 +360,8 @@ export const useAppStore = create<AppState>((set, get) => {
           responseStyle: params.responseStyle,
           temperature: params.temperature,
           timeoutSec: params.timeoutSec,
+          projectId: params.projectId,
+          contextFiles: params.contextFiles,
         },
         {
           onNotice: ({ message, model_id }) => {
@@ -728,6 +738,8 @@ export const useAppStore = create<AppState>((set, get) => {
       autoTitle = true,
       temperature,
       timeoutSec,
+      projectId,
+      contextFiles,
       onUsageRecorded,
       onRememberFact,
     }) => {
@@ -965,6 +977,8 @@ export const useAppStore = create<AppState>((set, get) => {
         responseStyle,
         temperature,
         timeoutSec,
+        projectId,
+        contextFiles,
         onUsageRecorded,
       });
     },
@@ -975,6 +989,8 @@ export const useAppStore = create<AppState>((set, get) => {
       availableModels,
       temperature,
       timeoutSec,
+      projectId,
+      contextFiles,
       onUsageRecorded,
     }) => {
       if (get().isGenerating) return;
@@ -1079,6 +1095,8 @@ export const useAppStore = create<AppState>((set, get) => {
         responseStyle,
         temperature,
         timeoutSec,
+        projectId,
+        contextFiles,
         onUsageRecorded,
       });
     },
@@ -1090,6 +1108,8 @@ export const useAppStore = create<AppState>((set, get) => {
       availableModels,
       temperature,
       timeoutSec,
+      projectId,
+      contextFiles,
       onUsageRecorded,
     }) => {
       const trimmed = newContent.trim();
@@ -1225,6 +1245,8 @@ export const useAppStore = create<AppState>((set, get) => {
         responseStyle,
         temperature,
         timeoutSec,
+        projectId,
+        contextFiles,
         onUsageRecorded,
       });
     },

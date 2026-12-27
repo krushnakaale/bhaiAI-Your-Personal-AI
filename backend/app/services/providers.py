@@ -140,6 +140,7 @@ def build_system_prompt(
     settings: BhaiAISettings,
     response_style_override: str | None = None,
     memory_snippets: list[str] | None = None,
+    project_context: str | None = None,
 ) -> str:
     parts: list[str] = [
         "You are bhaiAI, Krushna Kale's personal cloud AI and software development assistant.\n"
@@ -174,6 +175,13 @@ def build_system_prompt(
                 "Personal Memory (remembered facts & preferences — use naturally when helpful):\n"
                 + joined
             )
+    if project_context and project_context.strip():
+        parts.append(
+            "Authorized Active Project Workspace:\n"
+            + project_context.strip()
+            + "\n\nWhen creating or editing project files, include relative file paths on fenced code blocks "
+            + '(e.g. ```python path="app/main.py" or ```html path="index.html") so changes can be diff-previewed and applied.'
+        )
     return "\n\n".join(parts)
 
 
@@ -1102,6 +1110,7 @@ async def stream_gemini_chat(
     cancel_event: asyncio.Event,
     response_style: str | None = None,
     memory_snippets: list[str] | None = None,
+    project_context: str | None = None,
     upload_store: UploadStore | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[StreamTokenEvent]:
@@ -1127,6 +1136,7 @@ async def stream_gemini_chat(
         settings,
         response_style_override=response_style,
         memory_snippets=memory_snippets,
+        project_context=project_context,
     )
 
     while queue:
@@ -1441,6 +1451,7 @@ async def stream_openai_chat(
     cancel_event: asyncio.Event,
     response_style: str | None = None,
     memory_snippets: list[str] | None = None,
+    project_context: str | None = None,
     upload_store: UploadStore | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[StreamTokenEvent]:
@@ -1462,6 +1473,7 @@ async def stream_openai_chat(
         settings,
         response_style_override=response_style,
         memory_snippets=memory_snippets,
+        project_context=project_context,
     )
     openai_messages = _build_openai_messages(messages, upload_store, system_prompt)
     if not openai_messages:
