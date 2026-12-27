@@ -114,7 +114,7 @@ echo [4/4] Starting bhaiAI servers...
 
 powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8000/api/health' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
 if errorlevel 1 (
-    start "bhaiAI Backend (127.0.0.1:8000)" /D "%ROOT_DIR%\backend" "%VENV_PY%" -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+    start "bhaiAI Backend (127.0.0.1:8000)" /D "%ROOT_DIR%\backend" "%VENV_PY%" -m uvicorn app.main:create_app --factory --reload --reload-dir app --host 127.0.0.1 --port 8000
 ) else (
     echo [OK] Backend already running on http://127.0.0.1:8000
 )
