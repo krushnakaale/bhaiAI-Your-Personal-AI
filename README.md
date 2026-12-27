@@ -53,7 +53,7 @@
 
 ### Rich Conversation Experience
 - **Markdown & Code Rendering:** Full GitHub-Flavored Markdown, syntax-highlighted code blocks (`highlight.js`) with one-click copy, tables, SVG charts, and KaTeX mathematical equations.
-- **Conversation Management & SQLite Sync:** New chat, backend SQLite conversation tree persistence with automatic `localStorage` migration, search across active and archived chats (`Ctrl+K`), pin, rename, archive, delete, temporary chat mode, bulk clear in Data Management, and export to `.md` or `.json`.
+- **Conversation Management & SQLite Sync:** New chat, persistent per-chat URLs (`/c/<id>`) that reconnect cleanly on browser refresh, backend SQLite conversation tree persistence with automatic `localStorage` migration, search across active and archived chats (`Ctrl+K`), pin, rename, archive, delete, temporary chat mode, bulk clear in Data Management, and export to `.md` or `.json`.
 - **Personalization & Custom Instructions:** Persistent user profile, tone preferences, and custom instructions injected into the system prompt.
 
 ### Themes & Customization

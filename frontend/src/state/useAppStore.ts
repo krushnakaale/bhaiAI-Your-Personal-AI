@@ -180,6 +180,31 @@ function savePersistedConversations(conversations: Conversation[]): void {
   }
 }
 
+export function getChatIdFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const pathMatch = /^\/c\/([a-zA-Z0-9_-]+)/.exec(window.location.pathname);
+  if (pathMatch?.[1]) return pathMatch[1];
+  const params = new URLSearchParams(window.location.search);
+  const qp = params.get('chat')?.trim();
+  return qp || null;
+}
+
+function syncChatUrl(
+  conversationId: string | null,
+  temporary = false,
+  replace = false,
+): void {
+  if (typeof window === 'undefined' || !window.history) return;
+  const targetPath =
+    conversationId && !temporary ? `/c/${encodeURIComponent(conversationId)}` : '/';
+  if (window.location.pathname === targetPath && !window.location.search) return;
+  if (replace) {
+    window.history.replaceState(null, '', targetPath);
+  } else {
+    window.history.pushState(null, '', targetPath);
+  }
+}
+
 export type ActiveDrawer = null | 'search' | 'settings' | 'share' | 'info';
 
 let activeAbortController: AbortController | null = null;
@@ -218,6 +243,7 @@ interface AppState {
 
   syncSelectionWithAvailableModels: (models: LiveModelItem[], preferredDefaultModel?: string) => void;
   hydrateConversations: () => Promise<void>;
+  syncWithUrl: () => void;
   clearAllConversations: () => Promise<void>;
   startNewChat: (options?: {
     temporary?: boolean;
@@ -280,6 +306,10 @@ interface AppState {
 }
 
 const initialConversations = loadPersistedConversations();
+const initialUrlChatId = getChatIdFromUrl();
+const initialActiveConv = initialUrlChatId
+  ? initialConversations.find((c) => c.id === initialUrlChatId) ?? null
+  : null;
 
 export const useAppStore = create<AppState>((set, get) => {
   const updateNode = (
@@ -528,10 +558,10 @@ export const useAppStore = create<AppState>((set, get) => {
 
   return {
     conversations: initialConversations,
-    activeConversationId: null,
+    activeConversationId: initialActiveConv?.id ?? null,
     draftTemporary: false,
-    draftProviderId: 'gemini',
-    draftModelId: '',
+    draftProviderId: initialActiveConv?.providerId ?? 'gemini',
+    draftModelId: initialActiveConv?.modelId ?? '',
 
     sidebarOpen: true,
     mobileSidebarOpen: false,
@@ -566,15 +596,58 @@ export const useAppStore = create<AppState>((set, get) => {
         const tempChats = get().conversations.filter((c) => c.temporary);
         const merged = [...tempChats, ...backendItems];
         savePersistedConversations(backendItems);
-        set({ conversations: merged });
+
+        const urlChatId = getChatIdFromUrl();
+        const currentActive = get().activeConversationId;
+        const matched = urlChatId
+          ? merged.find((c) => c.id === urlChatId) ?? null
+          : currentActive
+            ? merged.find((c) => c.id === currentActive) ?? null
+            : null;
+
+        if (matched) {
+          set({
+            conversations: merged,
+            activeConversationId: matched.id,
+            draftProviderId: matched.providerId,
+            draftModelId: matched.modelId,
+            draftTemporary: matched.temporary,
+          });
+        } else {
+          if (urlChatId && !currentActive) {
+            syncChatUrl(null, false, true);
+          }
+          set({ conversations: merged });
+        }
       } catch {
         /* retain cached localStorage conversations when backend is offline */
       }
     },
 
+    syncWithUrl: () =>
+      set((state) => {
+        const urlChatId = getChatIdFromUrl();
+        if (!urlChatId) {
+          return { activeConversationId: null, activeDrawer: null, chatError: null };
+        }
+        const matched = state.conversations.find((c) => c.id === urlChatId);
+        if (!matched) {
+          return state;
+        }
+        return {
+          activeConversationId: matched.id,
+          draftProviderId: matched.providerId,
+          draftModelId: matched.modelId,
+          draftTemporary: matched.temporary,
+          mobileSidebarOpen: false,
+          chatError: null,
+        };
+      }),
+
     clearAllConversations: async () => {
       await api.clearAllConversations().catch(() => {});
       savePersistedConversations([]);
+      syncChatUrl(null, false, true);
       set({ conversations: [], activeConversationId: null });
     },
 
@@ -618,7 +691,8 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    startNewChat: (options) =>
+    startNewChat: (options) => {
+      syncChatUrl(null);
       set((state) => ({
         activeConversationId: null,
         draftTemporary: options?.temporary ?? false,
@@ -627,12 +701,14 @@ export const useAppStore = create<AppState>((set, get) => {
         mobileSidebarOpen: false,
         activeDrawer: null,
         chatError: null,
-      })),
+      }));
+    },
 
     selectConversation: (id) =>
       set((state) => {
         const target = state.conversations.find((c) => c.id === id);
         if (!target) return state;
+        syncChatUrl(target.id, target.temporary);
         return {
           activeConversationId: target.id,
           draftProviderId: target.providerId,
@@ -669,6 +745,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (!state.activeConversationId) {
           return { draftTemporary: !state.draftTemporary };
         }
+        syncChatUrl(null);
         return {
           activeConversationId: null,
           draftTemporary: !state.draftTemporary,
@@ -704,6 +781,9 @@ export const useAppStore = create<AppState>((set, get) => {
         );
         savePersistedConversations(updated);
         syncConversationToBackend(updated.find((c) => c.id === id));
+        if (state.activeConversationId === id) {
+          syncChatUrl(null, false, true);
+        }
         return {
           conversations: updated,
           activeConversationId:
@@ -716,6 +796,9 @@ export const useAppStore = create<AppState>((set, get) => {
       set((state) => {
         const updated = state.conversations.filter((c) => c.id !== id);
         savePersistedConversations(updated);
+        if (state.activeConversationId === id) {
+          syncChatUrl(null, false, true);
+        }
         return {
           conversations: updated,
           activeConversationId:
@@ -855,6 +938,7 @@ export const useAppStore = create<AppState>((set, get) => {
         }
         conversation.updatedAt = nowIso();
         savePersistedConversations(conversations);
+        syncChatUrl(conversation.id, conversation.temporary);
         set({
           conversations,
           activeConversationId: conversation.id,
@@ -939,6 +1023,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       conversation.updatedAt = nowIso();
       savePersistedConversations(conversations);
+      syncChatUrl(conversation.id, conversation.temporary);
       set({
         conversations,
         activeConversationId: conversation.id,

@@ -56,6 +56,7 @@ export default function App() {
     prefillComposer,
     syncSelectionWithAvailableModels,
     hydrateConversations,
+    syncWithUrl,
     clearAllConversations,
     startNewChat,
     selectConversation,
@@ -93,6 +94,11 @@ export default function App() {
     void hydrateConversations();
     void hydrateProjects();
   }, [hydrate, hydrateConversations, hydrateProjects]);
+
+  useEffect(() => {
+    window.addEventListener('popstate', syncWithUrl);
+    return () => window.removeEventListener('popstate', syncWithUrl);
+  }, [syncWithUrl]);
 
   useEffect(() => {
     syncSelectionWithAvailableModels(

@@ -104,6 +104,7 @@ function makeSseStream(chunks: Array<{ event: string; data: unknown }>) {
 describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
     let serverSettings = structuredClone(DEFAULT_SETTINGS);
     let serverConversations: Array<{ id: string; updatedAt: string; [k: string]: unknown }> = [];
     const serverProjects: Array<{
@@ -795,5 +796,33 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     await user.click(screen.getByRole('button', { name: /Approve & Apply Changes/i }));
 
     expect(await screen.findByText(/Applied 1 file change\(s\)/i)).toBeInTheDocument();
+  });
+
+  it('assigns persistent /c/<id> URL per chat and reconnects to that exact chat on reload', async () => {
+    const user = userEvent.setup();
+    const view = render(<App />);
+
+    await user.type(screen.getByLabelText('Message bhaiAI'), 'Persist my chat URL');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByText(/Gemini reply to/i)).toBeInTheDocument();
+
+    const createdId = useAppStore.getState().activeConversationId!;
+    expect(createdId).toMatch(/^conv_/);
+    expect(window.location.pathname).toBe(`/c/${createdId}`);
+
+    // Simulate full page refresh on the exact same /c/<id> URL with cleared in-memory active ID
+    view.unmount();
+    act(() => {
+      useAppStore.setState({ conversations: [], activeConversationId: null });
+    });
+
+    render(<App />);
+    const matches = await screen.findAllByText('Persist my chat URL');
+    expect(matches.length).toBeGreaterThanOrEqual(2);
+    expect(useAppStore.getState().activeConversationId).toBe(createdId);
+
+    await user.click(screen.getByRole('button', { name: 'Conversation information' }));
+    expect(screen.getByText(createdId)).toBeInTheDocument();
+    expect(screen.getByText(`/c/${createdId}`)).toBeInTheDocument();
   });
 });

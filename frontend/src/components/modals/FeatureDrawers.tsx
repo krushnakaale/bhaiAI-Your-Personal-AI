@@ -328,29 +328,49 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
           Send a message to inspect active session metadata.
         </p>
       ) : (
-        <dl
-          className="divide-y rounded-[var(--dia-radius-card)] border text-xs"
-          style={{ borderColor: 'var(--dia-border)' }}
-        >
-          {[
-            ['Title', activeConversation.title],
-            ['Provider', activeConversation.providerId],
-            ['Model', activeConversation.modelId || 'Unselected'],
-            ['Visible Messages', String(activeMessages.length)],
-            ['Total Tree Nodes', String(Object.keys(activeConversation.nodes).length)],
-            ['Temporary Chat', activeConversation.temporary ? 'Yes' : 'No'],
-            ['Pinned', activeConversation.pinned ? 'Yes' : 'No'],
-          ].map(([label, value]) => (
-            <div
-              key={label}
-              className="flex items-center justify-between gap-4 px-4 py-3"
-              style={{ borderColor: 'var(--dia-border-subtle)' }}
+        <div className="space-y-3">
+          <dl
+            className="divide-y rounded-[var(--dia-radius-card)] border text-xs"
+            style={{ borderColor: 'var(--dia-border)' }}
+          >
+            {[
+              ['Chat ID', activeConversation.id],
+              ['Chat Route', activeConversation.temporary ? '/' : `/c/${activeConversation.id}`],
+              ['Title', activeConversation.title],
+              ['Provider', activeConversation.providerId],
+              ['Model', activeConversation.modelId || 'Unselected'],
+              ['Visible Messages', String(activeMessages.length)],
+              ['Total Tree Nodes', String(Object.keys(activeConversation.nodes).length)],
+              ['Temporary Chat', activeConversation.temporary ? 'Yes' : 'No'],
+              ['Pinned', activeConversation.pinned ? 'Yes' : 'No'],
+            ].map(([label, value]) => (
+              <div
+                key={label}
+                className="flex items-center justify-between gap-4 px-4 py-3"
+                style={{ borderColor: 'var(--dia-border-subtle)' }}
+              >
+                <dt style={{ color: 'var(--dia-text-muted)' }}>{label}</dt>
+                <dd style={{ fontFamily: 'var(--font-mono)' }}>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {!activeConversation.temporary && (
+            <button
+              type="button"
+              onClick={() => {
+                const fullUrl = `${window.location.origin}/c/${activeConversation.id}`;
+                void navigator.clipboard?.writeText(fullUrl);
+                setCopiedShare(true);
+                window.setTimeout(() => setCopiedShare(false), 1600);
+              }}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-card)] border px-3 py-1.5 text-xs"
+              style={{ borderColor: 'var(--dia-border)', background: 'var(--dia-bg-surface)' }}
             >
-              <dt style={{ color: 'var(--dia-text-muted)' }}>{label}</dt>
-              <dd style={{ fontFamily: 'var(--font-mono)' }}>{value}</dd>
-            </div>
-          ))}
-        </dl>
+              {copiedShare ? <Check size={13} /> : <Copy size={13} />}
+              {copiedShare ? 'Copied Chat URL' : 'Copy Persistent Chat URL'}
+            </button>
+          )}
+        </div>
       )}
     </ModalShell>
   );
