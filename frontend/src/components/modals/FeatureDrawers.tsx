@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { textExport } from '@/components/chat/textExport';
 import {
   ArchiveRestore,
   Check,
@@ -294,6 +295,21 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
               style={{ borderColor: 'var(--dia-border)', background: 'var(--dia-bg-surface)' }}
             >
               <Download size={14} /> Download .md
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                downloadBlob(
+                  textExport(activeConversation.title, activeMessages),
+                  `${activeConversation.id}.txt`,
+                  'text/plain;charset=utf-8',
+                )
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-card)] border px-3.5 py-2 text-xs"
+              style={{ borderColor: 'var(--dia-border)', background: 'var(--dia-bg-surface)' }}
+            >
+              <Download size={14} /> Download .txt
             </button>
 
             <button
