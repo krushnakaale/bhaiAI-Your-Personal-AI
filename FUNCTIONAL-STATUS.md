@@ -1,7 +1,7 @@
 # bhaiAI — Functional Status (Single Source of Truth)
 
-**Last Updated:** 2026-12-27  
-**Current Active Milestone:** **Authorized Project Workspace & Safe Diff/Apply + Personal Memory + Voice TTS + Multi-Provider Cloud AI**  
+**Last Updated:** 2026-12-29  
+**Current Active Milestone:** **Live Web Search Grounding + Persistent Chat URLs + Authorized Project Workspace + Personal Memory + Voice TTS + Multi-Provider Cloud AI**  
 **Architecture Constraint:** Cloud-based AI only (Ollama & local model downloads removed).
 
 ---
@@ -10,7 +10,7 @@
 
 | Provider / Module | Role | Status | Details |
 |---|---|---|---|
-| **Google Gemini API** | Primary Multimodal Cloud AI | **Implemented & Tested** | Dynamic model discovery (`/v1beta/models`), encrypted key storage, live verify & `Test Connection`, fast SSE streaming, multimodal image/PDF/audio/text attachments, `429`/retired free-tier fallback, paid-model guard, Stop, Regenerate, Edit & Resend, SQLite token usage. |
+| **Google Gemini API** | Primary Multimodal Cloud AI | **Implemented & Tested** | Dynamic model discovery (`/v1beta/models`), encrypted key storage, live verify & `Test Connection`, fast SSE streaming, multimodal image/PDF/audio/text attachments, **Live Web Search grounding (`google_search` tool + SSE `sources` citations)**, `429`/retired free-tier fallback, paid-model guard, Stop, Regenerate, Edit & Resend, SQLite token usage. |
 | **Groq API** | Fast Cloud Inference | **Implemented & Tested** | Dynamic `/models` discovery, `gsk_...` credential verification/test/remove, SSE streaming via unified OpenAI-compatible adapter, multimodal image URLs + text attachments, `429` fallback, Stop & SQLite token tracking. |
 | **OpenRouter API** | Multi-Model Cloud Router | **Implemented & Tested** | Dynamic `/models` discovery with free-tier (`:free` / zero-cost pricing) detection, paid-model approval guard, SSE streaming, `429` fallback, Stop & SQLite token tracking. |
 | **Image Studio** | Visual Generation | **Implemented & Tested** | Natural image intent detection + `Create image` mode, Gemini Prompt Director (multi-language enhancement), Nano Banana + Pollinations Studio / Free Classic fallback, aspect ratio & HD controls, gallery preview, Regenerate & Tweak. |

@@ -141,6 +141,7 @@ def build_system_prompt(
     response_style_override: str | None = None,
     memory_snippets: list[str] | None = None,
     project_context: str | None = None,
+    web_search: bool = False,
 ) -> str:
     parts: list[str] = [
         "You are bhaiAI, Krushna Kale's personal cloud AI and software development assistant.\n"
@@ -181,6 +182,11 @@ def build_system_prompt(
             + project_context.strip()
             + "\n\nWhen creating or editing project files, include relative file paths on fenced code blocks "
             + '(e.g. ```python path="app/main.py" or ```html path="index.html") so changes can be diff-previewed and applied.'
+        )
+    if web_search:
+        parts.append(
+            "Web Search Grounding Mode is active: use live Google Search results to verify current facts, "
+            "dates, versions, and documentation, and cite key findings clearly."
         )
     return "\n\n".join(parts)
 
@@ -917,6 +923,42 @@ def _build_gemini_contents(
     return built_reversed
 
 
+def _is_grounding_capable_gemini_model(model_id: str) -> bool:
+    lower = model_id.lower()
+    return "gemma" not in lower and not _is_image_or_media_only_model(lower)
+
+
+def _extract_grounding_metadata(candidate: dict[str, Any]) -> tuple[list[str], list[dict[str, str]]]:
+    grounding = candidate.get("groundingMetadata")
+    if not isinstance(grounding, dict):
+        return ([], [])
+
+    queries: list[str] = []
+    for raw_q in grounding.get("webSearchQueries") or []:
+        q = str(raw_q or "").strip()
+        if q and q not in queries:
+            queries.append(q)
+
+    sources: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    for chunk in grounding.get("groundingChunks") or []:
+        if not isinstance(chunk, dict):
+            continue
+        web = chunk.get("web")
+        if not isinstance(web, dict):
+            continue
+        url = str(web.get("uri") or "").strip()
+        if not url.startswith(("https://", "http://")) or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        raw_title = str(web.get("title") or "").strip()
+        if not raw_title:
+            raw_title = url.split("://", 1)[1].split("/", 1)[0]
+        sources.append({"title": raw_title, "url": url})
+
+    return (queries, sources)
+
+
 async def _stream_single_gemini_model(
     *,
     api_key: str,
@@ -926,6 +968,7 @@ async def _stream_single_gemini_model(
     system_prompt: str,
     temperature: float,
     timeout_sec: float,
+    web_search: bool = False,
     first_byte_timeout_sec: float | None = None,
     cancel_event: asyncio.Event,
     http_client: httpx.AsyncClient | None = None,
@@ -947,12 +990,17 @@ async def _stream_single_gemini_model(
         "contents": contents,
         "generationConfig": _fast_generation_config(model_id, temperature),
     }
+    if web_search and _is_grounding_capable_gemini_model(model_id):
+        body["tools"] = [{"google_search": {}}]
 
     initial_read = first_byte_timeout_sec if first_byte_timeout_sec is not None else timeout_sec
     timeout = httpx.Timeout(connect=8.0, read=initial_read, write=15.0, pool=8.0)
     last_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     finish_reason = "stop"
     emitted_any_delta = False
+    collected_queries: list[str] = []
+    collected_sources: list[dict[str, str]] = []
+    seen_source_urls: set[str] = set()
 
     async def _run_with_client(client: httpx.AsyncClient) -> AsyncIterator[tuple[str, dict[str, Any], int | None, str | None]]:
         nonlocal finish_reason, emitted_any_delta, last_usage
@@ -981,11 +1029,14 @@ async def _stream_single_gemini_model(
                     msg = f"Rate limit reached on {model_id} (retry after {retry_after}s): {msg}"
 
                 is_retired = response.status_code in (400, 404) and _is_retired_or_unavailable_message(msg)
+                is_search_unsupported = web_search and response.status_code == 400 and any(
+                    kw in msg.lower() for kw in ("search", "grounding", "tool")
+                )
                 suggested = _extract_suggested_model(msg) if is_retired else None
                 retry_code = (
                     response.status_code
                     if not emitted_any_delta
-                    and (response.status_code in (429, 503) or is_retired)
+                    and (response.status_code in (429, 503) or is_retired or is_search_unsupported)
                     else None
                 )
                 yield (
@@ -1024,6 +1075,30 @@ async def _stream_single_gemini_model(
                 first = candidates[0]
                 if first.get("finishReason"):
                     finish_reason = str(first["finishReason"]).lower()
+
+                chunk_queries, chunk_sources = _extract_grounding_metadata(first)
+                if chunk_queries or chunk_sources:
+                    grounding_changed = False
+                    for q in chunk_queries:
+                        if q not in collected_queries:
+                            collected_queries.append(q)
+                            grounding_changed = True
+                    for src in chunk_sources:
+                        if src["url"] not in seen_source_urls:
+                            seen_source_urls.add(src["url"])
+                            collected_sources.append(src)
+                            grounding_changed = True
+                    if grounding_changed:
+                        yield (
+                            "sources",
+                            {
+                                "queries": list(collected_queries),
+                                "sources": list(collected_sources),
+                            },
+                            None,
+                            None,
+                        )
+
                 content = first.get("content") or {}
                 for part in content.get("parts") or []:
                     if isinstance(part, dict) and part.get("text") and not part.get("thought"):
@@ -1073,7 +1148,8 @@ async def _load_fallback_candidates(
     primary_model: str,
     allow_paid_models: bool,
     timeout_sec: float,
-    http_client: httpx.AsyncClient | None,
+    require_grounding: bool = False,
+    http_client: httpx.AsyncClient | None = None,
 ) -> list[str]:
     status, discovered = await probe_gemini(
         api_key,
@@ -1091,12 +1167,46 @@ async def _load_fallback_candidates(
                 and m.is_free_tier
                 and m.available
                 and not _is_image_or_media_only_model(m.id)
+                and (not require_grounding or _is_grounding_capable_gemini_model(m.id))
                 and m.id not in candidates
             ):
                 candidates.append(m.id)
                 if len(candidates) >= 4:
                     break
     return candidates
+
+
+async def select_web_search_gemini_model(
+    *,
+    api_key: str,
+    settings: BhaiAISettings,
+    http_client: httpx.AsyncClient | None = None,
+) -> str | None:
+    """Return top available Gemini model suitable for live Google Search grounding."""
+    candidates = await _load_fallback_candidates(
+        api_key=api_key,
+        primary_model="",
+        allow_paid_models=settings.ai_models.allow_paid_models,
+        timeout_sec=settings.ai_models.timeout_sec,
+        require_grounding=True,
+        http_client=http_client,
+    )
+    if candidates:
+        return candidates[0]
+    if settings.ai_models.allow_paid_models:
+        status, discovered = await probe_gemini(
+            api_key,
+            prefer_free_tier=settings.ai_models.prefer_free_tier,
+            allow_paid_models=True,
+            timeout_sec=min(settings.ai_models.timeout_sec, 6.0),
+            http_client=http_client,
+            use_cache=True,
+        )
+        if status.status == "ready":
+            for m in discovered:
+                if m.available and _is_grounding_capable_gemini_model(m.id):
+                    return m.id
+    return None
 
 
 async def stream_gemini_chat(
@@ -1111,6 +1221,7 @@ async def stream_gemini_chat(
     response_style: str | None = None,
     memory_snippets: list[str] | None = None,
     project_context: str | None = None,
+    web_search: bool = False,
     upload_store: UploadStore | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[StreamTokenEvent]:
@@ -1132,11 +1243,37 @@ async def stream_gemini_chat(
     queue: list[str] = [model_id]
     fallback_loaded = False
     fallback_reason: str | None = None
+    if web_search and not _is_grounding_capable_gemini_model(model_id):
+        grounding_candidates = await _load_fallback_candidates(
+            api_key=api_key,
+            primary_model=model_id,
+            allow_paid_models=settings.ai_models.allow_paid_models,
+            timeout_sec=timeout_sec,
+            require_grounding=True,
+            http_client=http_client,
+        )
+        if not grounding_candidates:
+            yield StreamTokenEvent(
+                "error",
+                {
+                    "code": "WEB_SEARCH_UNSUPPORTED",
+                    "message": (
+                        f"Selected model '{model_id}' does not support Google Search grounding. "
+                        "Switch to a Gemini Flash model or disable Web Search."
+                    ),
+                },
+            )
+            return
+        fallback_loaded = True
+        fallback_reason = f"Model {model_id} does not support live Web Search."
+        queue = list(grounding_candidates)
+
     system_prompt = build_system_prompt(
         settings,
         response_style_override=response_style,
         memory_snippets=memory_snippets,
         project_context=project_context,
+        web_search=web_search,
     )
 
     while queue:
@@ -1169,6 +1306,7 @@ async def stream_gemini_chat(
             system_prompt=system_prompt,
             temperature=temperature,
             timeout_sec=timeout_sec,
+            web_search=web_search,
             first_byte_timeout_sec=fast_stall_cutoff,
             cancel_event=cancel_event,
             http_client=http_client,
@@ -1181,6 +1319,7 @@ async def stream_gemini_chat(
                         primary_model=model_id,
                         allow_paid_models=settings.ai_models.allow_paid_models,
                         timeout_sec=timeout_sec,
+                        require_grounding=web_search,
                         http_client=http_client,
                     )
                     for candidate in lazy_candidates:
@@ -1190,12 +1329,17 @@ async def stream_gemini_chat(
                 if (
                     suggested_model
                     and suggested_model not in tried
+                    and (not web_search or _is_grounding_capable_gemini_model(suggested_model))
                     and (is_eligible_free_tier_gemini_model(suggested_model) or settings.ai_models.allow_paid_models)
                 ):
                     queue.insert(0, suggested_model)
                 if any(c not in tried for c in queue):
                     if retryable_http in (400, 404):
-                        fallback_reason = f"Model {active_model} unavailable for this key."
+                        fallback_reason = (
+                            f"Model {active_model} does not support live Web Search."
+                            if web_search and retryable_http == 400
+                            else f"Model {active_model} unavailable for this key."
+                        )
                     elif retryable_http == 504:
                         fallback_reason = f"{active_model} responded too slowly."
                     else:

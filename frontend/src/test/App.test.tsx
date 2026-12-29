@@ -422,6 +422,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
             provider_id?: string;
             model_id?: string;
             project_id?: string;
+            web_search?: boolean;
             messages?: Array<{ role: string; content: string }>;
           };
           const pid = body.provider_id ?? 'gemini';
@@ -430,32 +431,47 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
           const replyText = body.project_id
             ? `Updated file for project:\n\n\`\`\`html path="index.html"\n<h1>Project Built</h1>\n\`\`\``
             : `${pid === 'groq' ? 'Groq' : 'Gemini'} reply to **${lastUser}**\n\n\`\`\`python\nprint("ok")\n\`\`\``;
-          return new Response(
-            makeSseStream([
-              {
-                event: 'start',
-                data: {
-                  request_id: 'req_1',
-                  provider_id: pid,
-                  model_id: mid,
-                },
+          const sseEvents: Array<{ event: string; data: unknown }> = [
+            {
+              event: 'start',
+              data: {
+                request_id: 'req_1',
+                provider_id: pid,
+                model_id: mid,
               },
-              {
-                event: 'delta',
-                data: {
-                  text: replyText,
-                },
+            },
+          ];
+          if (body.web_search) {
+            sseEvents.push({
+              event: 'sources',
+              data: {
+                queries: ['bhaiai live web search'],
+                sources: [
+                  { title: 'FastAPI Docs', url: 'https://fastapi.tiangolo.com/' },
+                  { title: 'React Docs', url: 'https://react.dev/' },
+                ],
               },
-              {
-                event: 'done',
-                data: {
-                  finish_reason: 'stop',
-                  usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
-                },
+            });
+          }
+          sseEvents.push(
+            {
+              event: 'delta',
+              data: {
+                text: replyText,
               },
-            ]),
-            { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+            },
+            {
+              event: 'done',
+              data: {
+                finish_reason: 'stop',
+                usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+              },
+            },
           );
+          return new Response(makeSseStream(sseEvents), {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
         }
         return new Response('{}', { status: 404 });
       }),
@@ -824,5 +840,36 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     await user.click(screen.getByRole('button', { name: 'Conversation information' }));
     expect(screen.getByText(createdId)).toBeInTheDocument();
     expect(screen.getByText(`/c/${createdId}`)).toBeInTheDocument();
+  });
+
+  it('toggles Web Search grounding pill, sends web_search flag, and renders clickable source citations', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const searchBtn = screen.getByRole('button', { name: 'Toggle live Web Search' });
+    expect(searchBtn).toHaveAttribute('aria-pressed', 'false');
+    await user.click(searchBtn);
+    expect(searchBtn).toHaveAttribute('aria-pressed', 'true');
+
+    await user.type(screen.getByLabelText('Message bhaiAI'), 'What is latest FastAPI version?');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+    expect(await screen.findByText(/Sources \(2\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Searched: bhaiai live web search/i)).toBeInTheDocument();
+
+    const fastapiLink = screen.getByRole('link', { name: /FastAPI Docs/i });
+    expect(fastapiLink).toHaveAttribute('href', 'https://fastapi.tiangolo.com/');
+    expect(fastapiLink).toHaveAttribute('target', '_blank');
+
+    const reactLink = screen.getByRole('link', { name: /React Docs/i });
+    expect(reactLink).toHaveAttribute('href', 'https://react.dev/');
+
+    const fetchMock = vi.mocked(window.fetch);
+    const streamCall = fetchMock.mock.calls.find(([reqUrl]) =>
+      String(reqUrl).endsWith('/api/chat/stream'),
+    );
+    expect(streamCall).toBeDefined();
+    const sentBody = JSON.parse(String(streamCall?.[1]?.body ?? '{}')) as { web_search?: boolean };
+    expect(sentBody.web_search).toBe(true);
   });
 });

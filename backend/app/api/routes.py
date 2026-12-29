@@ -63,6 +63,7 @@ from app.services.providers import (
     get_live_providers_status,
     invalidate_provider_cache,
     probe_provider,
+    select_web_search_gemini_model,
     stream_gemini_chat,
     stream_openai_chat,
 )
@@ -647,7 +648,40 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
     )
 
     provider_id: ProviderId = payload.provider_id
+    target_model_id = payload.model_id
+    web_search_notice: str | None = None
     api_key = credentials.get_secret(provider_id)
+
+    if payload.web_search and provider_id != "gemini":
+        gemini_key = credentials.get_secret("gemini")
+        if not gemini_key:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Live Web Search requires a configured Google Gemini API key. "
+                    "Add your Gemini key in Settings -> AI Models or turn off Web Search."
+                ),
+            )
+        selected_gemini = await select_web_search_gemini_model(
+            api_key=gemini_key,
+            settings=settings,
+            http_client=request.app.state.http_client,
+        )
+        if not selected_gemini:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "No grounding-capable Gemini Flash model is available for live Web Search. "
+                    "Check Settings -> AI Models or turn off Web Search."
+                ),
+            )
+        provider_id = "gemini"
+        api_key = gemini_key
+        target_model_id = selected_gemini
+        web_search_notice = (
+            f"Switched to Google Gemini ({selected_gemini}) for live Web Search grounding."
+        )
+
     if not api_key:
         label = _PROVIDER_DISPLAY_NAMES.get(provider_id, provider_id)
         raise HTTPException(
@@ -679,7 +713,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     async def event_generator() -> AsyncIterator[str]:
-        active_model_id = payload.model_id
+        active_model_id = target_model_id
         try:
             yield _sse_line(
                 "start",
@@ -689,11 +723,20 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                     "model_id": active_model_id,
                 },
             )
+            if web_search_notice:
+                yield _sse_line(
+                    "notice",
+                    {
+                        "request_id": req_id,
+                        "message": web_search_notice,
+                        "model_id": active_model_id,
+                    },
+                )
 
             if provider_id == "gemini":
                 upstream = stream_gemini_chat(
                     api_key=api_key,
-                    model_id=payload.model_id,
+                    model_id=target_model_id,
                     messages=payload.messages,
                     settings=settings,
                     temperature=temperature,
@@ -702,6 +745,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                     response_style=payload.response_style,
                     memory_snippets=memory_snippets,
                     project_context=project_context,
+                    web_search=payload.web_search,
                     upload_store=_uploads(request),
                     http_client=request.app.state.http_client,
                 )
@@ -709,7 +753,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                 upstream = stream_openai_chat(
                     provider_id=provider_id,
                     api_key=api_key,
-                    model_id=payload.model_id,
+                    model_id=target_model_id,
                     messages=payload.messages,
                     settings=settings,
                     temperature=temperature,

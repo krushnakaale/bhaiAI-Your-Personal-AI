@@ -198,6 +198,7 @@ export default function App() {
           content,
           attachments,
           mode: options.mode,
+          webSearch: options.webSearch,
           aspectRatio: options.aspectRatio,
           imageStyle: options.imageStyle,
           imageQuality: options.imageQuality,

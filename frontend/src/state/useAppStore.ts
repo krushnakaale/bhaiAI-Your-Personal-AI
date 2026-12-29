@@ -263,6 +263,7 @@ interface AppState {
     content: string;
     attachments?: ChatAttachment[];
     mode?: ComposerMode;
+    webSearch?: boolean;
     aspectRatio?: ImageAspectRatio;
     imageStyle?: ImageStylePreset;
     imageQuality?: ImageQuality;
@@ -366,6 +367,7 @@ export const useAppStore = create<AppState>((set, get) => {
       attachment_ids?: string[];
     }>;
     responseStyle?: ToneStyle;
+    webSearch?: boolean;
     temperature?: number;
     timeoutSec?: number;
     projectId?: string;
@@ -388,6 +390,7 @@ export const useAppStore = create<AppState>((set, get) => {
           modelId: params.modelId,
           messages: params.contextMessages,
           responseStyle: params.responseStyle,
+          webSearch: params.webSearch,
           temperature: params.temperature,
           timeoutSec: params.timeoutSec,
           projectId: params.projectId,
@@ -409,6 +412,14 @@ export const useAppStore = create<AppState>((set, get) => {
                 return { conversations: updated, draftModelId: model_id };
               });
             }
+          },
+          onSources: ({ queries, sources }) => {
+            updateNode(params.conversationId, params.assistantNodeId, (node) => ({
+              ...node,
+              webSearch: true,
+              webSearchQueries: queries ?? node.webSearchQueries,
+              sources: sources ?? node.sources,
+            }));
           },
           onDelta: (delta) => {
             updateNode(
@@ -811,6 +822,7 @@ export const useAppStore = create<AppState>((set, get) => {
       content,
       attachments = [],
       mode = 'chat',
+      webSearch = false,
       aspectRatio = '1:1',
       imageStyle = 'realistic',
       imageQuality = 'standard',
@@ -974,6 +986,7 @@ export const useAppStore = create<AppState>((set, get) => {
         content: trimmed,
         attachments: attachments.length > 0 ? attachments : undefined,
         generationMode: isImageGeneration ? 'image' : 'chat',
+        webSearch: !isImageGeneration && Boolean(webSearch),
         imagePrompt: isImageGeneration ? trimmed : undefined,
         imageAspectRatio: isImageGeneration ? aspectRatio : undefined,
         imageStyle: isImageGeneration ? imageStyle : undefined,
@@ -994,6 +1007,7 @@ export const useAppStore = create<AppState>((set, get) => {
         role: 'assistant',
         content: '',
         generationMode: isImageGeneration ? 'image' : 'chat',
+        webSearch: !isImageGeneration && Boolean(webSearch),
         imagePrompt: isImageGeneration ? trimmed : undefined,
         imageAspectRatio: isImageGeneration ? aspectRatio : undefined,
         imageStyle: isImageGeneration ? imageStyle : undefined,
@@ -1060,6 +1074,7 @@ export const useAppStore = create<AppState>((set, get) => {
         modelId: chosenModel.id,
         contextMessages,
         responseStyle,
+        webSearch: Boolean(webSearch),
         temperature,
         timeoutSec,
         projectId,
@@ -1114,6 +1129,9 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
 
+      const isWebSearchRegen = Boolean(
+        !isImageRegen && (parentUserNode.webSearch ?? assistantNode.webSearch),
+      );
       const conversation = structuredClone(targetConv);
       const newAssistantNode: MessageNode = {
         id: createId('msg'),
@@ -1121,6 +1139,7 @@ export const useAppStore = create<AppState>((set, get) => {
         role: 'assistant',
         content: '',
         generationMode: isImageRegen ? 'image' : 'chat',
+        webSearch: isWebSearchRegen,
         imagePrompt: parentUserNode.imagePrompt ?? assistantNode.imagePrompt,
         imageAspectRatio: parentUserNode.imageAspectRatio ?? assistantNode.imageAspectRatio,
         imageStyle: parentUserNode.imageStyle ?? assistantNode.imageStyle,
@@ -1178,6 +1197,7 @@ export const useAppStore = create<AppState>((set, get) => {
         modelId: chosenModel.id,
         contextMessages,
         responseStyle,
+        webSearch: isWebSearchRegen,
         temperature,
         timeoutSec,
         projectId,
@@ -1236,6 +1256,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const conversation = structuredClone(targetConv);
       const original = conversation.nodes[userNodeId];
 
+      const isWebSearchEdit = Boolean(!isImageGen && existingOriginal.webSearch);
       const branchedUserNode: MessageNode = {
         id: createId('msg'),
         parentId: original.parentId,
@@ -1243,6 +1264,7 @@ export const useAppStore = create<AppState>((set, get) => {
         content: trimmed,
         attachments: original.attachments,
         generationMode: isImageGen ? 'image' : 'chat',
+        webSearch: isWebSearchEdit,
         imagePrompt: isImageGen ? trimmed : undefined,
         imageAspectRatio: original.imageAspectRatio,
         imageStyle: original.imageStyle,
@@ -1263,6 +1285,7 @@ export const useAppStore = create<AppState>((set, get) => {
         role: 'assistant',
         content: '',
         generationMode: isImageGen ? 'image' : 'chat',
+        webSearch: isWebSearchEdit,
         imagePrompt: isImageGen ? trimmed : undefined,
         imageAspectRatio: original.imageAspectRatio,
         imageStyle: original.imageStyle,
@@ -1328,6 +1351,7 @@ export const useAppStore = create<AppState>((set, get) => {
         modelId: chosenModel.id,
         contextMessages,
         responseStyle,
+        webSearch: isWebSearchEdit,
         temperature,
         timeoutSec,
         projectId,

@@ -265,6 +265,11 @@ export interface TokenUsage {
   total_tokens: number;
 }
 
+export interface WebSourceItem {
+  title: string;
+  url: string;
+}
+
 export interface MessageNode {
   id: string;
   parentId: string | null;
@@ -276,6 +281,9 @@ export interface MessageNode {
   modelId?: string;
   status?: 'streaming' | 'complete' | 'error' | 'cancelled';
   generationMode?: ComposerMode;
+  webSearch?: boolean;
+  webSearchQueries?: string[];
+  sources?: WebSourceItem[];
   imagePrompt?: string;
   imageAspectRatio?: ImageAspectRatio;
   imageStyle?: ImageStylePreset;

@@ -139,10 +139,48 @@ def _start_mock_gemini_server(state: _MockGeminiState) -> tuple[ThreadingHTTPSer
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
+                has_google_search = any(
+                    isinstance(t, dict) and "google_search" in t
+                    for t in (parsed.get("tools") or [])
+                )
+                second_candidate: dict[str, Any] = {
+                    "content": {"parts": [{"text": "verified reply."}]},
+                    "finishReason": "STOP",
+                }
+                if has_google_search:
+                    second_candidate["groundingMetadata"] = {
+                        "webSearchQueries": ["latest python fastapi release"],
+                        "groundingChunks": [
+                            {
+                                "web": {
+                                    "uri": "https://fastapi.tiangolo.com/release-notes/",
+                                    "title": "FastAPI Release Notes",
+                                }
+                            },
+                            {
+                                "web": {
+                                    "uri": "https://fastapi.tiangolo.com/release-notes/",
+                                    "title": "Duplicate URL",
+                                }
+                            },
+                            {
+                                "web": {
+                                    "uri": "javascript:alert(1)",
+                                    "title": "Blocked Script",
+                                }
+                            },
+                            {
+                                "web": {
+                                    "uri": "https://docs.python.org/3/",
+                                    "title": "Python Docs",
+                                }
+                            },
+                        ],
+                    }
                 events = [
                     {"candidates": [{"content": {"parts": [{"text": f"[{model_segment}] Gemini "}]}}]},
                     {
-                        "candidates": [{"content": {"parts": [{"text": "verified reply."}]}, "finishReason": "STOP"}],
+                        "candidates": [second_candidate],
                         "usageMetadata": {"promptTokenCount": 20, "candidatesTokenCount": 5, "totalTokenCount": 25},
                     },
                 ]
@@ -908,3 +946,80 @@ def test_project_workspace_context_injected_into_chat_stream(tmp_path: Path, mon
             assert 'app = FastAPI(title="FastAPI Workspace")' in sys_txt
     finally:
         server.shutdown()
+
+
+def test_web_search_grounding_sources_and_routing(tmp_path: Path, monkeypatch) -> None:
+    state = _MockGeminiState()
+    gemini_server, gemini_port = _start_mock_gemini_server(state)
+    monkeypatch.setenv("BHAIAI_GEMINI_BASE_URL", f"http://127.0.0.1:{gemini_port}")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_WebSearchTestKey123")
+    try:
+        app = create_app(data_dir=tmp_path / "appdata")
+        with TestClient(app) as client:
+            client.post(
+                "/api/providers/gemini/verify",
+                json={"api_key": state.valid_gemini_key, "save": True},
+            )
+
+            # 1) Direct Gemini request with web_search=True sends google_search tool & filters citations
+            direct_res = client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "gemini",
+                    "model_id": "gemini-2.5-flash",
+                    "web_search": True,
+                    "messages": [{"role": "user", "content": "Latest FastAPI version?"}],
+                },
+            )
+            assert direct_res.status_code == 200
+            assert state.last_gemini_body is not None
+            assert state.last_gemini_body.get("tools") == [{"google_search": {}}]
+            sys_txt = state.last_gemini_body["systemInstruction"]["parts"][0]["text"]
+            assert "Web Search Grounding Mode is active" in sys_txt
+
+            events = _parse_sse(direct_res.text)
+            sources_ev = next((d for name, d in events if name == "sources"), None)
+            assert sources_ev is not None
+            assert sources_ev["queries"] == ["latest python fastapi release"]
+            urls = [item["url"] for item in sources_ev["sources"]]
+            assert urls == [
+                "https://fastapi.tiangolo.com/release-notes/",
+                "https://docs.python.org/3/",
+            ]
+
+            # 2) Groq turn with web_search=True transparently routes via Gemini with notice + citations
+            routed_res = client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "groq",
+                    "model_id": "llama-3.3-70b-versatile",
+                    "web_search": True,
+                    "messages": [{"role": "user", "content": "Check today's updates"}],
+                },
+            )
+            assert routed_res.status_code == 200
+            routed_events = _parse_sse(routed_res.text)
+            start_ev = next(d for name, d in routed_events if name == "start")
+            assert start_ev["provider_id"] == "gemini"
+            assert any(
+                name == "notice" and "live Web Search grounding" in d["message"]
+                for name, d in routed_events
+            )
+            assert any(name == "sources" for name, _ in routed_events)
+
+            # 3) Removing Gemini key fails cleanly with actionable HTTP 400 when web_search=True
+            client.delete("/api/providers/gemini/key")
+            blocked_res = client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "groq",
+                    "model_id": "llama-3.3-70b-versatile",
+                    "web_search": True,
+                    "messages": [{"role": "user", "content": "Need live web search"}],
+                },
+            )
+            assert blocked_res.status_code == 400
+            assert "Google Gemini API key" in blocked_res.json()["detail"]
+    finally:
+        gemini_server.shutdown()

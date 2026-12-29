@@ -8,6 +8,7 @@ import {
   FileCode2,
   FileText,
   FileUp,
+  Globe,
   ImagePlus,
   Loader2,
   Mic,
@@ -96,6 +97,7 @@ interface PendingAttachment {
 
 export interface ComposerSubmitOptions {
   mode: ComposerMode;
+  webSearch: boolean;
   aspectRatio: ImageAspectRatio;
   imageStyle: ImageStylePreset;
   imageQuality: ImageQuality;
@@ -171,6 +173,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 }) => {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<ComposerMode>('chat');
+  const [webSearch, setWebSearch] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<ImageAspectRatio>('1:1');
   const [imageStyle, setImageStyle] = useState<ImageStylePreset>('realistic');
   const [imageQuality, setImageQuality] = useState<ImageQuality>('standard');
@@ -360,6 +363,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
     onSubmit(trimmed, readyAttachments.length > 0 ? readyAttachments : undefined, {
       mode,
+      webSearch: mode === 'chat' && webSearch,
       aspectRatio,
       imageStyle,
       imageQuality,
@@ -383,6 +387,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   };
 
   const selectableModels = models.filter((m) => m.available);
+  const geminiReady = selectableModels.some((m) => m.provider_id === 'gemini');
   const currentModel = selectableModels.find(
     (m) => m.id === modelId && m.provider_id === providerId,
   );
@@ -704,9 +709,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           placeholder={
             mode === 'image'
               ? 'Describe the image you want to create (e.g. futuristic neon skyline at night)…'
-              : hasReadyProvider
-                ? `Message ${currentModel?.display_name ?? 'bhaiAI'}, drop files, or speak…`
-                : 'Add your Gemini, Groq, or OpenRouter API key in Settings -> AI Models…'
+              : webSearch
+                ? 'Ask anything to search the live web & cite sources…'
+                : hasReadyProvider
+                  ? `Message ${currentModel?.display_name ?? 'bhaiAI'}, drop files, or speak…`
+                  : 'Add your Gemini, Groq, or OpenRouter API key in Settings -> AI Models…'
           }
           className="w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:opacity-60"
           style={{ color: 'var(--dia-text-primary)', maxHeight: '210px' }}
@@ -742,6 +749,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                     onClick={() => {
                       setShowAttachMenu(false);
                       setMode('image');
+                      setWebSearch(false);
                       textareaRef.current?.focus();
                     }}
                     className="flex w-full cursor-pointer items-center gap-2.5 rounded-[var(--dia-radius-control)] px-2.5 py-2 text-left text-xs transition hover:bg-white/10"
@@ -914,6 +922,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('image');
+                  setWebSearch(false);
                   textareaRef.current?.focus();
                 }}
                 aria-label="Toggle Create image mode"
@@ -928,6 +937,44 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 <span>Create image</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!geminiReady && hasReadyProvider) {
+                  setUploadError(
+                    'Live Web Search requires a Google Gemini API key. Configure Gemini in Settings -> AI Models.',
+                  );
+                  return;
+                }
+                setMode('chat');
+                setWebSearch((prev) => !prev);
+                textareaRef.current?.focus();
+              }}
+              aria-pressed={mode === 'chat' && webSearch}
+              aria-label="Toggle live Web Search"
+              title={
+                geminiReady || !hasReadyProvider
+                  ? 'Ground answers with live Google Search & clickable source links'
+                  : 'Add a Google Gemini key in Settings -> AI Models to enable Web Search'
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition hover:bg-white/8"
+              style={
+                mode === 'chat' && webSearch
+                  ? {
+                      borderColor: 'var(--dia-accent-border)',
+                      background: 'var(--dia-accent-soft)',
+                      color: 'var(--dia-accent-text)',
+                    }
+                  : {
+                      borderColor: 'var(--dia-border-subtle)',
+                      color: 'var(--dia-text-secondary)',
+                    }
+              }
+            >
+              <Globe size={12} style={{ color: 'var(--dia-accent)' }} />
+              <span>Search</span>
+            </button>
 
             <div ref={stylePopoverRef} className="relative">
               <button

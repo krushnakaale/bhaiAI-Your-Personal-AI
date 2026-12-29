@@ -24,6 +24,7 @@ import type {
   ToneStyle,
   UsageStatsResponse,
   VerifyProviderKeyResponse,
+  WebSourceItem,
 } from '@/types/bhaiai';
 
 const BACKEND_ORIGIN = (
@@ -83,6 +84,7 @@ export interface StreamChatParams {
     attachment_ids?: string[];
   }>;
   responseStyle?: ToneStyle;
+  webSearch?: boolean;
   temperature?: number;
   timeoutSec?: number;
   projectId?: string;
@@ -92,6 +94,7 @@ export interface StreamChatParams {
 export interface StreamChatCallbacks {
   onStart?: (info: { request_id: string; provider_id: string; model_id: string }) => void;
   onNotice?: (info: { message: string; model_id?: string }) => void;
+  onSources?: (info: { queries?: string[]; sources?: WebSourceItem[] }) => void;
   onDelta: (text: string) => void;
   onDone: (info: { finish_reason?: string; model_id?: string; usage?: TokenUsage }) => void;
   onError: (message: string, code?: string) => void;
@@ -375,6 +378,7 @@ export const api = {
         model_id: params.modelId,
         messages: params.messages,
         response_style: params.responseStyle,
+        web_search: Boolean(params.webSearch),
         temperature: params.temperature,
         timeout_sec: params.timeoutSec ?? 60,
         project_id: params.projectId,
@@ -431,6 +435,20 @@ export const api = {
         callbacks.onNotice?.({
           message: typeof data.message === 'string' ? data.message : '',
           model_id: typeof data.model_id === 'string' ? data.model_id : undefined,
+        });
+      } else if (eventName === 'sources') {
+        callbacks.onSources?.({
+          queries: Array.isArray(data.queries)
+            ? data.queries.filter((q): q is string => typeof q === 'string')
+            : undefined,
+          sources: Array.isArray(data.sources)
+            ? (data.sources as WebSourceItem[]).filter(
+                (item) =>
+                  Boolean(item) &&
+                  typeof item.title === 'string' &&
+                  typeof item.url === 'string',
+              )
+            : undefined,
         });
       } else if (eventName === 'delta') {
         const text = typeof data.text === 'string' ? data.text : '';

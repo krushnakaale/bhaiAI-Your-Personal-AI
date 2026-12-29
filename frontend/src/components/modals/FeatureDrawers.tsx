@@ -244,9 +244,13 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
           `# ${activeConversation.title}`,
           `Provider: ${activeConversation.providerId} | Model: ${activeConversation.modelId}`,
           '',
-          ...activeMessages.map(
-            (m) => `### ${m.role === 'user' ? 'User' : 'bhaiAI'}\n\n${m.content}`,
-          ),
+          ...activeMessages.map((m) => {
+            const sourceLines =
+              m.sources && m.sources.length > 0
+                ? `\n\n**Sources:**\n${m.sources.map((s) => `- [${s.title}](${s.url})`).join('\n')}`
+                : '';
+            return `### ${m.role === 'user' ? 'User' : 'bhaiAI'}\n\n${m.content}${sourceLines}`;
+          }),
         ].join('\n\n')
       : '';
 

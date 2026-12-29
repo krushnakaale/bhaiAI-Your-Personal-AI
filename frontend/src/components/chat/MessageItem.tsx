@@ -7,10 +7,12 @@ import {
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   FileAudio,
   FileCode2,
   FileText,
   FolderGit2,
+  Globe,
   Loader2,
   Pencil,
   RotateCcw,
@@ -37,6 +39,18 @@ function formatAttachmentBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatSourceHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, '');
+  } catch {
+    return rawUrl;
+  }
+}
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  return /^https?:\/\//i.test(rawUrl);
 }
 
 interface MessageItemProps {
@@ -394,6 +408,19 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               {node.modelId}
             </span>
           )}
+          {node.webSearch && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px]"
+              style={{
+                fontFamily: 'var(--font-mono)',
+                borderColor: 'var(--dia-accent-border)',
+                background: 'var(--dia-accent-soft)',
+                color: 'var(--dia-accent-text)',
+              }}
+            >
+              <Globe size={10} /> Web Search
+            </span>
+          )}
           {showTokenBadges && node.usage && node.usage.total_tokens > 0 && (
             <span
               className="text-[10px]"
@@ -565,6 +592,67 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         )}
 
         {lightboxModal}
+
+        {node.sources && node.sources.length > 0 && (
+          <div
+            className="rounded-[var(--dia-radius-card)] border px-3 py-2.5 space-y-2"
+            style={{
+              borderColor: 'var(--dia-border-subtle)',
+              background: 'var(--dia-bg-surface)',
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-widest"
+                style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-accent-text)' }}
+              >
+                <Globe size={11} />
+                Sources ({node.sources.length})
+              </span>
+              {node.webSearchQueries && node.webSearchQueries.length > 0 && (
+                <span
+                  className="truncate max-w-full text-[10px]"
+                  style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
+                  title={node.webSearchQueries.join(' · ')}
+                >
+                  Searched: {node.webSearchQueries.join(' · ')}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {node.sources.filter((src) => isSafeHttpUrl(src.url)).map((src, idx) => (
+                <a
+                  key={`${src.url}:${idx}`}
+                  href={src.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={src.url}
+                  className="inline-flex max-w-[260px] items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-2.5 py-1 text-[11px] transition hover:bg-white/10"
+                  style={{
+                    borderColor: 'var(--dia-border)',
+                    background: 'var(--dia-bg-input)',
+                    color: 'var(--dia-text-primary)',
+                  }}
+                >
+                  <span
+                    className="text-[10px] font-semibold shrink-0"
+                    style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-accent)' }}
+                  >
+                    [{idx + 1}]
+                  </span>
+                  <span className="truncate">{src.title || formatSourceHost(src.url)}</span>
+                  <span
+                    className="shrink-0 text-[10px]"
+                    style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
+                  >
+                    {formatSourceHost(src.url)}
+                  </span>
+                  <ExternalLink size={10} className="shrink-0 opacity-65" />
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
 
         {isError && (
           <div

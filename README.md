@@ -43,6 +43,7 @@
 
 ### Cloud AI Chat & Multi-Provider Streaming
 - **Multi-Provider Cloud AI:** Unified support for **Google Gemini API**, **Groq API**, and **OpenRouter API** with live dynamic model discovery and seamless mid-conversation provider switching.
+- **Live Web Search Grounding:** Toggle the composer **Search** pill (`Google Search`) to ground answers in live web results with searched queries and clickable verified source citations (plus automatic Gemini routing when enabled).
 - **Multimodal Uploads & Voice I/O:** Attach images, PDFs, code/text files, or audio clips (`+` menu, drag-and-drop, or `Ctrl+V` paste), dictate prompts in English/Hindi/Marathi, and listen to answers with interruptible **Read-Aloud (TTS)** controls.
 - **Personal Memory System:** Persistent SQLite memory store with credential-blocking safeguards, relevance-ranked prompt injection across Gemini, Groq, and OpenRouter, `/remember` chat commands, 1-click Save-to-Memory message buttons, and a full **Settings → Personal Memory** manager (pin, edit, filter, export, delete).
 - **Authorized Project Workspace:** Collapsible **Developer Workspace** panel supporting project creation (with `python-fastapi` / `web-app` starter templates) or opening local folders, strict path/secret isolation, file pinning into AI prompt context, unified diff preview & automatic backups before applying chat-generated code changes, and `.zip` source archive export.

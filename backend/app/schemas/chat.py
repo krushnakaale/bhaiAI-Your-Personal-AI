@@ -79,12 +79,18 @@ class ChatMessageInput(BaseModel):
         return self
 
 
+class WebSourceItem(BaseModel):
+    title: str
+    url: str
+
+
 class ChatStreamRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=64)
     provider_id: ProviderId = "gemini"
     model_id: str = Field(min_length=1, max_length=200)
     messages: list[ChatMessageInput] = Field(min_length=1, max_length=200)
     response_style: ToneStyle | None = None
+    web_search: bool = False
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     timeout_sec: float | None = Field(default=None, ge=5.0, le=300.0)
     project_id: str | None = Field(default=None, max_length=64)
