@@ -382,5 +382,40 @@ def test_per_user_isolation_csrf_headers_and_rate_limit(tmp_path: Path, monkeypa
                 headers={"Origin": "https://evil.attacker.example"},
             )
             assert csrf_blocked.status_code == 403
+
+            # 6) Public /api/health omits internal filesystem path & host runtime details
+            health = restored_krushna.get("/api/health").json()
+            assert health["status"] == "ok"
+            assert "data_dir" not in health
+            assert "runtime" not in health
+
+            # 7) Non-operator users cannot view/overwrite/delete KRUTIX secrets or AI provider keys
+            monkeypatch.setenv("BHAIAI_ALLOW_UI_CREDENTIAL_MANAGEMENT", "false")
+            assert (
+                restored_krushna.post(
+                    "/api/auth/krutix/secret",
+                    json={"client_secret": "attempted_override_secret_123456"},
+                ).status_code
+                == 403
+            )
+            assert restored_krushna.delete("/api/auth/krutix/secret").status_code == 403
+            assert (
+                restored_krushna.post(
+                    "/api/providers/gemini/verify",
+                    json={"api_key": "AIzaFakeKey123", "save": True},
+                ).status_code
+                == 403
+            )
+            assert restored_krushna.delete("/api/providers/gemini/key").status_code == 403
+            assert restored_krushna.delete("/api/providers/pollinations/key").status_code == 403
+
+            # Operator secret header unlocks operator credential routes cleanly when configured
+            monkeypatch.setenv("BHAIAI_OPERATOR_SECRET", "krutix_ops_master_secret_999")
+            assert restored_krushna.delete("/api/providers/pollinations/key").status_code == 403
+            ops_ok = restored_krushna.delete(
+                "/api/providers/pollinations/key",
+                headers={"X-Operator-Secret": "krutix_ops_master_secret_999"},
+            )
+            assert ops_ok.status_code == 200
     finally:
         server.shutdown()

@@ -3,13 +3,10 @@ import {
   Activity,
   Brain,
   Check,
-  CheckCircle2,
   Cpu,
   Database,
   Download,
   Info,
-  KeyRound,
-  Loader2,
   Lock,
   LogOut,
   Palette,
@@ -18,15 +15,14 @@ import {
   PinOff,
   Plus,
   Power,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Trash2,
   UserCheck,
-  Wifi,
   X,
 } from 'lucide-react';
-import { api } from '@/services/api';
 import type {
   BhaiAISettings,
   DeepPartial,
@@ -35,8 +31,6 @@ import type {
   MemoryCategory,
   MemoryItem,
   PollinationsStatusResponse,
-  ProviderId,
-  ProviderStatusItem,
   ProvidersStatusResponse,
   SettingsSectionId,
   ThemeMode,
@@ -61,7 +55,6 @@ interface SettingsModalProps {
   onUpdate: (patch: DeepPartial<BhaiAISettings>) => Promise<void>;
   onReset: () => Promise<void>;
   onRefreshProviders: () => Promise<ProvidersStatusResponse>;
-  onRefreshPollinations?: () => Promise<PollinationsStatusResponse>;
   onResetUsage: () => Promise<void>;
   onClearChats?: () => Promise<void>;
   onAddMemory?: (payload: {
@@ -208,205 +201,6 @@ const SelectControl: React.FC<{
   </select>
 );
 
-const CLOUD_PROVIDER_CARDS: Array<{
-  id: ProviderId;
-  title: string;
-  hint: string;
-  placeholderNew: string;
-  placeholderReplace: string;
-  inputAriaLabel: string;
-  removeAriaLabel: string;
-}> = [
-  {
-    id: 'gemini',
-    title: 'Google Gemini API (Primary Multimodal Provider)',
-    hint: 'Encrypted locally via OS vault/DPAPI. Supports fast Flash streaming, PDFs, audio, images & Imagen.',
-    placeholderNew: 'AIza...',
-    placeholderReplace: 'Paste a new Gemini API key to replace stored key',
-    inputAriaLabel: 'Gemini API key',
-    removeAriaLabel: 'Remove stored Gemini API key',
-  },
-  {
-    id: 'groq',
-    title: 'Groq API (Ultra-Fast Cloud Inference)',
-    hint: 'Instant streaming on free-tier Groq cloud models (Llama 3.3, Llama 4, Qwen, DeepSeek).',
-    placeholderNew: 'gsk_...',
-    placeholderReplace: 'Paste a new Groq API key to replace stored key',
-    inputAriaLabel: 'Groq API key',
-    removeAriaLabel: 'Remove stored Groq API key',
-  },
-  {
-    id: 'openrouter',
-    title: 'OpenRouter API (Multi-Model Cloud Router)',
-    hint: 'Unified router for free-tier (:free) and optional flagship cloud models.',
-    placeholderNew: 'sk-or-v1-...',
-    placeholderReplace: 'Paste a new OpenRouter API key to replace stored key',
-    inputAriaLabel: 'OpenRouter API key',
-    removeAriaLabel: 'Remove stored OpenRouter API key',
-  },
-];
-
-const ProviderCredentialCard: React.FC<{
-  config: (typeof CLOUD_PROVIDER_CARDS)[number];
-  provider?: ProviderStatusItem;
-  onRefreshProviders: () => Promise<ProvidersStatusResponse>;
-}> = ({ config, provider, onRefreshProviders }) => {
-  const [keyInput, setKeyInput] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const handleVerify = async () => {
-    const key = keyInput.trim();
-    if (!key || busy) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const res = await api.verifyProviderKey(config.id, key, true);
-      setFeedback({ ok: res.ok, text: res.message });
-      if (res.ok) {
-        setKeyInput('');
-        await onRefreshProviders();
-      }
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : `Failed to verify ${config.title}.`,
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleTest = async () => {
-    if (busy) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const res = await api.testSavedProvider(config.id);
-      setFeedback({ ok: res.ok, text: res.message });
-      await onRefreshProviders();
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Connectivity test failed.',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRemove = async () => {
-    setBusy(true);
-    setFeedback(null);
-    try {
-      await api.deleteProviderKey(config.id);
-      await onRefreshProviders();
-      setFeedback({ ok: true, text: `Stored ${config.id.toUpperCase()} API key removed.` });
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Could not remove API key.',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Group title={config.title} hint={config.hint}>
-      <div className="space-y-3 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <KeyRound size={15} style={{ color: 'var(--dia-accent)' }} />
-            <div>
-              <div className="text-xs font-medium">API Credential</div>
-              <div className="text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
-                {provider?.message || 'Enter your API key to verify and discover models.'}
-              </div>
-            </div>
-          </div>
-          <span
-            className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] uppercase ${
-              provider?.status === 'ready'
-                ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
-                : provider?.configured
-                  ? 'border-rose-400/30 bg-rose-400/10 text-rose-300'
-                  : 'border-amber-400/30 bg-amber-400/10 text-amber-300'
-            }`}
-            style={{ fontFamily: 'var(--font-mono)' }}
-          >
-            {provider?.status === 'ready'
-              ? `Ready (${provider.model_count})`
-              : provider?.configured
-                ? 'Error'
-                : 'Optional'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <input
-            type="password"
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void handleVerify()}
-            placeholder={
-              provider?.configured ? config.placeholderReplace : config.placeholderNew
-            }
-            autoComplete="off"
-            spellCheck={false}
-            aria-label={config.inputAriaLabel}
-            className="min-w-0 flex-1 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs outline-none"
-            style={{
-              borderColor: 'var(--dia-border)',
-              background: 'var(--dia-bg-input)',
-              fontFamily: 'var(--font-mono)',
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => void handleVerify()}
-            disabled={busy || !keyInput.trim()}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40"
-            style={{ background: 'var(--dia-gradient-cta)' }}
-          >
-            {busy ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
-            Verify & Save
-          </button>
-
-          {provider?.configured && (
-            <>
-              <button
-                type="button"
-                onClick={() => void handleTest()}
-                disabled={busy}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs"
-                style={{ borderColor: 'var(--dia-border)' }}
-              >
-                <Wifi size={13} /> Test Connection
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleRemove()}
-                disabled={busy}
-                aria-label={config.removeAriaLabel}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-300"
-              >
-                <Trash2 size={13} /> Remove
-              </button>
-            </>
-          )}
-        </div>
-
-        {feedback && (
-          <p className={`text-[11px] ${feedback.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
-            {feedback.text}
-          </p>
-        )}
-      </div>
-    </Group>
-  );
-};
-
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialSection,
   settings,
@@ -424,7 +218,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdate,
   onReset,
   onRefreshProviders,
-  onRefreshPollinations,
   onResetUsage,
   onClearChats,
   onAddMemory,
@@ -434,6 +227,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
   const [confirmClearChats, setConfirmClearChats] = useState(false);
+  const [refreshingModels, setRefreshingModels] = useState(false);
 
   const [memoryInput, setMemoryInput] = useState('');
   const [memoryCategory, setMemoryCategory] = useState<MemoryCategory>('fact');
@@ -444,67 +238,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [editingMemoryDraft, setEditingMemoryDraft] = useState('');
   const [confirmClearMemories, setConfirmClearMemories] = useState(false);
 
-  const [pollKeyInput, setPollKeyInput] = useState('');
-  const [pollBusy, setPollBusy] = useState(false);
-  const [pollFeedback, setPollFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const handleVerifyPollinations = async () => {
-    const key = pollKeyInput.trim();
-    if (!key || pollBusy) return;
-    setPollBusy(true);
-    setPollFeedback(null);
+  const handleRefreshModels = async () => {
+    if (refreshingModels) return;
+    setRefreshingModels(true);
     try {
-      const res = await api.verifyPollinationsKey(key, true);
-      setPollFeedback({ ok: res.ok, text: res.message });
-      if (res.ok) {
-        setPollKeyInput('');
-        await onRefreshPollinations?.();
-      }
-    } catch (err) {
-      setPollFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Failed to verify Pollinations API key.',
-      });
+      await onRefreshProviders();
     } finally {
-      setPollBusy(false);
-    }
-  };
-
-  const handleTestPollinations = async () => {
-    if (pollBusy) return;
-    setPollBusy(true);
-    setPollFeedback(null);
-    try {
-      const res = await api.testSavedPollinations();
-      setPollFeedback({ ok: res.ok, text: res.message });
-      await onRefreshPollinations?.();
-    } catch (err) {
-      setPollFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Pollinations test failed.',
-      });
-    } finally {
-      setPollBusy(false);
-    }
-  };
-
-  const handleRemovePollinations = async () => {
-    setPollBusy(true);
-    setPollFeedback(null);
-    try {
-      await api.deletePollinationsKey();
-      await onRefreshPollinations?.();
-      setPollFeedback({
-        ok: true,
-        text: 'Stored Pollinations key removed. Using free Classic mode.',
-      });
-    } catch (err) {
-      setPollFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Could not remove Pollinations key.',
-      });
-    } finally {
-      setPollBusy(false);
+      setRefreshingModels(false);
     }
   };
 
@@ -542,8 +282,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </h2>
             <p className="text-[11px]" style={{ color: 'var(--dia-text-muted)' }}>
               {backendOnline
-                ? 'Synced with local SQLite backend'
-                : syncError ?? 'Local cache active (start FastAPI backend to sync)'}
+                ? 'Synced with your bhaiAI account'
+                : syncError ?? 'Connecting to bhaiAI service…'}
             </p>
           </div>
           <button
@@ -704,7 +444,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <Group
                   title="Original DIA Atmosphere"
-                  hint="Extracted from D:\\Dia-source-1.5.2 ambient themeColor system."
+                  hint="Ambient themeColor palettes inspired by the DIA visual system."
                 >
                   <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3">
                     {ATMOSPHERES.map((atmo) => {
@@ -760,113 +500,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {section === 'ai_models' && (
               <div className="space-y-5">
-                {CLOUD_PROVIDER_CARDS.map((card) => (
-                  <ProviderCredentialCard
-                    key={card.id}
-                    config={card}
-                    provider={providersStatus.providers.find((p) => p.id === card.id)}
-                    onRefreshProviders={onRefreshProviders}
-                  />
-                ))}
-
                 <Group
-                  title="AI Image Studio (Pollinations Key — Optional)"
-                  hint="Free Classic mode runs automatically; paste a free key from enter.pollinations.ai to unlock HD FLUX.2 Klein, Z-Image Turbo, and FLUX 1.1 Pro."
+                  title="KRUTIX Tech Cloud AI"
+                  hint="AI providers, credentials, and image engines are managed centrally by KRUTIX Tech."
                 >
-                  <div className="space-y-3 p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <Sparkles size={15} style={{ color: 'var(--dia-accent)' }} />
-                        <div>
-                          <div className="text-xs font-medium">Pollinations Studio Key</div>
-                          <div className="text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
-                            {pollinationsStatus?.message ||
-                              'Optional DPAPI-encrypted key for unlimited HD realistic image generation.'}
-                          </div>
-                        </div>
-                      </div>
+                  <Row
+                    label="Available cloud engines"
+                    description="Credentials stay secured on the server; select any active model from the top switcher."
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshModels()}
+                      disabled={refreshingModels}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs transition hover:bg-white/10 disabled:opacity-50"
+                      style={{ borderColor: 'var(--dia-border)' }}
+                    >
+                      <RefreshCw
+                        size={12}
+                        className={refreshingModels ? 'animate-spin' : undefined}
+                      />
+                      Refresh Status
+                    </button>
+                  </Row>
+                  {providersStatus.providers
+                    .filter((p) => p.status === 'ready')
+                    .map((provider) => (
+                      <Row key={provider.id} label={provider.name}>
+                        <span
+                          className="shrink-0 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-[10px] uppercase text-emerald-300"
+                          style={{ fontFamily: 'var(--font-mono)' }}
+                        >
+                          Active ({provider.model_count})
+                        </span>
+                      </Row>
+                    ))}
+                  {providersStatus.providers.every((p) => p.status !== 'ready') && (
+                    <Row label="Cloud AI Models">
                       <span
-                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] uppercase ${
-                          pollinationsStatus?.ok
-                            ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
-                            : 'border-cyan-400/30 bg-cyan-400/10 text-cyan-300'
-                        }`}
+                        className="shrink-0 rounded-full border border-amber-400/30 bg-amber-400/10 px-2.5 py-0.5 text-[10px] uppercase text-amber-300"
                         style={{ fontFamily: 'var(--font-mono)' }}
                       >
-                        {pollinationsStatus?.ok ? 'Studio HD' : 'Free Classic'}
+                        Unavailable
                       </span>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        type="password"
-                        value={pollKeyInput}
-                        onChange={(e) => setPollKeyInput(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && void handleVerifyPollinations()}
-                        placeholder={
-                          pollinationsStatus?.configured
-                            ? 'Paste a new Pollinations API key to replace stored key'
-                            : 'Optional: pk_... from enter.pollinations.ai'
-                        }
-                        autoComplete="off"
-                        spellCheck={false}
-                        aria-label="Pollinations API key"
-                        className="min-w-0 flex-1 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs outline-none"
-                        style={{
-                          borderColor: 'var(--dia-border)',
-                          background: 'var(--dia-bg-input)',
-                          fontFamily: 'var(--font-mono)',
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleVerifyPollinations()}
-                        disabled={pollBusy || !pollKeyInput.trim()}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40"
-                        style={{ background: 'var(--dia-gradient-cta)' }}
-                      >
-                        {pollBusy ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : (
-                          <CheckCircle2 size={13} />
-                        )}
-                        Verify & Save
-                      </button>
-
-                      {pollinationsStatus?.configured && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleTestPollinations()}
-                            disabled={pollBusy}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-3 py-2 text-xs"
-                            style={{ borderColor: 'var(--dia-border)' }}
-                          >
-                            <Wifi size={13} /> Test
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleRemovePollinations()}
-                            disabled={pollBusy}
-                            aria-label="Remove stored Pollinations API key"
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-300"
-                          >
-                            <Trash2 size={13} /> Remove
-                          </button>
-                        </>
-                      )}
-                    </div>
-
-                    {pollFeedback && (
-                      <p
-                        className={`text-[11px] ${
-                          pollFeedback.ok ? 'text-emerald-300' : 'text-rose-300'
-                        }`}
-                      >
-                        {pollFeedback.text}
-                      </p>
-                    )}
-                  </div>
+                    </Row>
+                  )}
+                  <Row label="AI Image Studio">
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] uppercase ${
+                        pollinationsStatus?.ok
+                          ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
+                          : 'border-cyan-400/30 bg-cyan-400/10 text-cyan-300'
+                      }`}
+                      style={{ fontFamily: 'var(--font-mono)' }}
+                    >
+                      {pollinationsStatus?.ok ? 'Studio HD Active' : 'Standard Mode'}
+                    </span>
+                  </Row>
                 </Group>
 
                 <Group
@@ -875,7 +564,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <Row
                     label="Prefer eligible free-tier models"
-                    description="Ranks Flash / free-tier eligible models first."
+                    description="Ranks Flash / fast models first."
                   >
                     <Switch
                       checked={settings.ai_models.prefer_free_tier}
@@ -888,7 +577,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </Row>
                   <Row
                     label="Auto-fallback on rate limit (429)"
-                    description="Automatically tries the next eligible free-tier model if rate-limited."
+                    description="Automatically tries the next available model if rate-limited."
                   >
                     <Switch
                       checked={settings.ai_models.enable_free_fallback}
@@ -899,12 +588,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </Row>
                   <Row
-                    label="Allow non-free-tier / paid models"
-                    description="Disabled by default so paid Pro models require your explicit approval."
+                    label="Full model access (Pro & Flagship)"
+                    description="Enables Pro, reasoning, and studio flagship models alongside Flash models."
                   >
                     <Switch
                       checked={settings.ai_models.allow_paid_models}
-                      label="Allow non-free-tier models"
+                      label="Full model access"
                       onChange={async (v) => {
                         await onUpdate({ ai_models: { allow_paid_models: v } });
                         await onRefreshProviders();
@@ -955,7 +644,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </Row>
                 </Group>
 
-                <Group title="Token Usage Tracking (SQLite)">
+                <Group title="Usage Statistics">
                   <Row
                     label="Recorded usage"
                     description={
@@ -1205,7 +894,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-5">
                 <Group
                   title="Personal Memory Engine"
-                  hint="Relevant memories (never passwords or API keys) are automatically included in prompts across Gemini, Groq, and OpenRouter."
+                  hint="Relevant memories (never passwords or sensitive secrets) are automatically included in conversations."
                 >
                   <Row
                     label="Enable Personal Memory"
@@ -1525,8 +1214,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {section === 'data_management' && (
               <div className="space-y-5">
                 <Group
-                  title="Conversation History (SQLite)"
-                  hint="Non-temporary conversations sync cleanly to backend SQLite storage."
+                  title="Conversation History"
+                  hint="Your non-temporary conversations are securely synced to your account."
                 >
                   <Row
                     label="Saved conversations"
@@ -1602,14 +1291,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Row label="Developer">
                   <span className="text-xs">{settings.about.developer}</span>
                 </Row>
-                <Row label="Architecture">
+                <Row label="Platform">
                   <span className="text-xs" style={{ color: 'var(--dia-text-muted)' }}>
-                    {settings.about.architecture}
-                  </span>
-                </Row>
-                <Row label="Visual Theme">
-                  <span className="text-xs" style={{ color: 'var(--dia-text-muted)' }}>
-                    {settings.about.theme_origin}
+                    KRUTIX Tech Cloud AI
                   </span>
                 </Row>
               </Group>

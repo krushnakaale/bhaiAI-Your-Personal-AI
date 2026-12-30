@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import {
-  CheckCircle2,
+  AlertTriangle,
   ExternalLink,
-  KeyRound,
   Loader2,
   LogIn,
   ShieldCheck,
@@ -20,8 +19,6 @@ interface KrutixAuthModalProps {
   authNotice: string | null;
   onClose: () => void;
   onBeginAuth: (intent: 'login' | 'register') => Promise<void>;
-  onSaveSecret: (secret: string) => Promise<boolean>;
-  onRemoveSecret: () => Promise<void>;
 }
 
 export const KrutixAuthModal: React.FC<KrutixAuthModalProps> = ({
@@ -32,28 +29,8 @@ export const KrutixAuthModal: React.FC<KrutixAuthModalProps> = ({
   authNotice,
   onClose,
   onBeginAuth,
-  onSaveSecret,
-  onRemoveSecret,
 }) => {
   const [tab, setTab] = useState<'login' | 'register'>(initialIntent);
-  const [secretInput, setSecretInput] = useState('');
-  const [showSetup, setShowSetup] = useState(!status.sso_configured);
-  const [savingSecret, setSavingSecret] = useState(false);
-
-  const handleSaveSecret = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!secretInput.trim() || savingSecret) return;
-    setSavingSecret(true);
-    try {
-      const ok = await onSaveSecret(secretInput);
-      if (ok) {
-        setSecretInput('');
-        setShowSetup(false);
-      }
-    } finally {
-      setSavingSecret(false);
-    }
-  };
 
   return (
     <div
@@ -166,14 +143,24 @@ export const KrutixAuthModal: React.FC<KrutixAuthModalProps> = ({
                 <strong style={{ color: 'var(--dia-text-primary)' }}>
                   KRUTIX Tech account
                 </strong>{' '}
-                first at{' '}
-                <span style={{ fontFamily: 'var(--font-mono)' }}>
-                  {status.krutix_base_url}
-                </span>
-                , then you will return automatically logged into bhaiAI.
+                first on the official KRUTIX Tech portal, then you will return automatically
+                logged into bhaiAI.
               </p>
             )}
           </div>
+
+          {!status.sso_configured && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-[var(--dia-radius-card)] border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-200"
+            >
+              <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-300" />
+              <span>
+                KRUTIX Tech Single Sign-On is managed centrally by KRUTIX Tech and is
+                currently unavailable.
+              </span>
+            </div>
+          )}
 
           {authError && (
             <div
@@ -196,7 +183,7 @@ export const KrutixAuthModal: React.FC<KrutixAuthModalProps> = ({
           {tab === 'login' ? (
             <button
               type="button"
-              disabled={redirectingIntent !== null}
+              disabled={redirectingIntent !== null || !status.sso_configured}
               onClick={() => void onBeginAuth('login')}
               className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[var(--dia-radius-card)] py-2.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
               style={{ background: 'var(--dia-gradient-cta)' }}
@@ -212,7 +199,7 @@ export const KrutixAuthModal: React.FC<KrutixAuthModalProps> = ({
             <div className="space-y-2">
               <button
                 type="button"
-                disabled={redirectingIntent !== null}
+                disabled={redirectingIntent !== null || !status.sso_configured}
                 onClick={() => void onBeginAuth('register')}
                 className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[var(--dia-radius-card)] py-2.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
                 style={{ background: 'var(--dia-gradient-cta)' }}
@@ -224,103 +211,39 @@ export const KrutixAuthModal: React.FC<KrutixAuthModalProps> = ({
                 )}
                 <span>Create KRUTIX Tech Account &amp; Sign In</span>
               </button>
-              <a
-                href={status.register_portal_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex w-full items-center justify-center gap-1.5 rounded-[var(--dia-radius-control)] border py-2 text-[11px] transition hover:bg-white/5"
-                style={{
-                  borderColor: 'var(--dia-border-subtle)',
-                  color: 'var(--dia-text-muted)',
-                }}
-              >
-                <ExternalLink size={12} />
-                <span>Open KRUTIX Registration Portal directly</span>
-              </a>
+              {status.sso_configured && (
+                <a
+                  href={status.register_portal_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-[var(--dia-radius-control)] border py-2 text-[11px] transition hover:bg-white/5"
+                  style={{
+                    borderColor: 'var(--dia-border-subtle)',
+                    color: 'var(--dia-text-muted)',
+                  }}
+                >
+                  <ExternalLink size={12} />
+                  <span>Open KRUTIX Registration Portal directly</span>
+                </a>
+              )}
             </div>
           )}
 
           <div
-            className="border-t pt-3 space-y-2"
-            style={{ borderColor: 'var(--dia-border-subtle)' }}
+            className="flex items-center justify-center gap-1.5 border-t pt-3 text-[11px]"
+            style={{
+              borderColor: 'var(--dia-border-subtle)',
+              color: status.sso_configured
+                ? 'var(--dia-accent-text)'
+                : 'var(--dia-text-muted)',
+            }}
           >
-            <div className="flex items-center justify-between text-[11px]">
-              <span
-                className="inline-flex items-center gap-1.5"
-                style={{
-                  color: status.sso_configured
-                    ? 'var(--dia-accent-text)'
-                    : 'var(--dia-text-muted)',
-                }}
-              >
-                <ShieldCheck size={13} />
-                {status.sso_configured
-                  ? `KRUTIX SSO connected (${status.client_id})`
-                  : 'KRUTIX_CLIENT_SECRET needed'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowSetup((s) => !s)}
-                className="cursor-pointer underline"
-                style={{ color: 'var(--dia-text-muted)' }}
-              >
-                {showSetup ? 'Hide secret setup' : 'Configure secret'}
-              </button>
-            </div>
-
-            {showSetup && (
-              <form onSubmit={(e) => void handleSaveSecret(e)} className="space-y-2">
-                <p className="text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
-                  Paste the shared <code style={{ fontFamily: 'var(--font-mono)' }}>KRUTIX_SSO_CLIENT_SECRET</code> (encrypted locally via OS vault / DPAPI) or set <code style={{ fontFamily: 'var(--font-mono)' }}>KRUTIX_CLIENT_SECRET</code> in <code style={{ fontFamily: 'var(--font-mono)' }}>backend/.env</code>.
-                </p>
-                <div className="flex gap-2">
-                  <div className="relative flex flex-1 items-center">
-                    <KeyRound
-                      size={13}
-                      className="pointer-events-none absolute left-2.5"
-                      style={{ color: 'var(--dia-text-dim)' }}
-                    />
-                    <input
-                      type="password"
-                      value={secretInput}
-                      onChange={(e) => setSecretInput(e.target.value)}
-                      placeholder="Paste KRUTIX SSO client secret…"
-                      aria-label="KRUTIX SSO client secret"
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="w-full rounded-[var(--dia-radius-control)] border py-1.5 pl-8 pr-2.5 text-xs outline-none"
-                      style={{
-                        borderColor: 'var(--dia-border)',
-                        background: 'var(--dia-bg-input)',
-                        fontFamily: 'var(--font-mono)',
-                      }}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={savingSecret || secretInput.trim().length < 16}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
-                    style={{ background: 'var(--dia-gradient-cta)' }}
-                  >
-                    {savingSecret ? (
-                      <Loader2 size={12} className="animate-spin" />
-                    ) : (
-                      <CheckCircle2 size={12} />
-                    )}
-                    Save
-                  </button>
-                </div>
-                {status.sso_configured && (
-                  <button
-                    type="button"
-                    onClick={() => void onRemoveSecret()}
-                    className="cursor-pointer text-[11px] text-rose-300 underline"
-                  >
-                    Remove saved vault secret
-                  </button>
-                )}
-              </form>
-            )}
+            <ShieldCheck size={13} />
+            <span>
+              {status.sso_configured
+                ? 'Protected by KRUTIX Tech Single Sign-On'
+                : 'Authentication managed by KRUTIX Tech'}
+            </span>
           </div>
         </div>
       </div>

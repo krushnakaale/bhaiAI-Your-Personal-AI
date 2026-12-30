@@ -592,7 +592,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     });
   });
 
-  it('shows Google Gemini setup prompt when unconfigured and removes Ollama completely', async () => {
+  it('hides internal API key forms from end-users and shows KRUTIX Tech managed status when unavailable', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -620,14 +620,16 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
 
     render(<App />);
     expect(
-      await screen.findByText(/Add a Gemini, Groq, or OpenRouter API key to start chatting/i),
+      await screen.findByText(/AI service is managed by KRUTIX Tech and is currently unavailable\./i),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
 
-    await userEvent.click(screen.getByRole('button', { name: /Configure AI Key/i }));
-    expect(screen.getByLabelText('Gemini API key')).toBeInTheDocument();
-    expect(screen.getByLabelText('Groq API key')).toBeInTheDocument();
-    expect(screen.getByLabelText('OpenRouter API key')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Model Status/i }));
+    expect(screen.getByText('KRUTIX Tech Cloud AI')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Gemini API key')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Groq API key')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('OpenRouter API key')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Pollinations API key')).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Ollama/i)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close settings' }));
 
@@ -969,6 +971,9 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'KRUTIX Tech Account Authentication' });
     expect(within(dialog).getByText(/Create your/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Configure secret/i)).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/KRUTIX SSO client secret/i)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/KRUTIX_CLIENT_SECRET/i)).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: /Create KRUTIX Tech Account & Sign In/i }));
 
     expect(assignSpy).toHaveBeenCalledTimes(1);

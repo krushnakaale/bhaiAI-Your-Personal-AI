@@ -32,7 +32,7 @@ def test_settings_defaults_migration_and_persistence(tmp_path: Path) -> None:
         data = initial.json()
         assert data["appearance"]["theme_mode"] == "dark"
         assert data["ai_models"]["default_provider"] == "gemini"
-        assert data["ai_models"]["allow_paid_models"] is False
+        assert data["ai_models"]["allow_paid_models"] is True
 
         patch = client.patch(
             "/api/settings",

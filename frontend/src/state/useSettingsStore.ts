@@ -33,7 +33,7 @@ export const DEFAULT_SETTINGS: BhaiAISettings = {
     stream_responses: true,
     prefer_free_tier: true,
     enable_free_fallback: true,
-    allow_paid_models: false,
+    allow_paid_models: true,
     temperature: 0.7,
     timeout_sec: 60,
     monthly_token_limit: 2_000_000,

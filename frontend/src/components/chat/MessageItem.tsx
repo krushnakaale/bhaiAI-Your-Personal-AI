@@ -669,7 +669,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 onClick={onOpenAiSettings}
                 className="inline-flex cursor-pointer items-center gap-1 rounded border border-rose-300/30 px-2 py-1 text-[11px] hover:bg-rose-500/20"
               >
-                <Settings size={11} /> AI Settings
+                <Settings size={11} /> Model Preferences
               </button>
               <button
                 type="button"

@@ -316,7 +316,7 @@ def test_gemini_discovery_streaming_usage_and_paid_guard(tmp_path: Path, monkeyp
             assert bad.json()["ok"] is False
             assert bad.json()["saved"] is False
 
-            # Valid key saves encrypted, ranks free-tier Flash first, locks Pro by default
+            # Valid key saves encrypted, ranks free-tier Flash first, and enables full model access by default
             ok = client.post(
                 "/api/providers/gemini/verify",
                 json={"api_key": state.valid_gemini_key, "save": True},
@@ -330,13 +330,19 @@ def test_gemini_discovery_streaming_usage_and_paid_guard(tmp_path: Path, monkeyp
 
             pro_model = next(m for m in body["models"] if m["id"] == "gemini-2.5-pro")
             assert pro_model["is_free_tier"] is False
-            assert pro_model["available"] is False
+            assert pro_model["available"] is True
 
             # Test saved key connectivity without re-entering
             tested = client.post("/api/providers/gemini/test").json()
             assert tested["ok"] is True
 
-            # Attempting paid model without approval is blocked cleanly
+            # When paid/Pro models are explicitly restricted, attempting Pro model is blocked cleanly
+            client.patch("/api/settings", json={"ai_models": {"allow_paid_models": False}})
+            restricted_models = {
+                m["id"]: m
+                for m in client.get("/api/providers/status").json()["models"]
+            }
+            assert restricted_models["gemini-2.5-pro"]["available"] is False
             paid_blocked = client.post(
                 "/api/chat/stream",
                 json={
@@ -347,6 +353,7 @@ def test_gemini_discovery_streaming_usage_and_paid_guard(tmp_path: Path, monkeyp
             )
             events_blocked = _parse_sse(paid_blocked.text)
             assert any(n == "error" and d["code"] == "PAID_MODEL_APPROVAL_REQUIRED" for n, d in events_blocked)
+            client.patch("/api/settings", json={"ai_models": {"allow_paid_models": True}})
 
             # Zero-preflight check: normal streaming calls /streamGenerateContent without extra GET /models
             state.models_get_count = 0
@@ -840,7 +847,7 @@ def test_groq_and_openrouter_discovery_streaming_fallback_and_guard(tmp_path: Pa
             assert verify_or["ok"] is True
             or_models = {m["id"]: m for m in verify_or["models"]}
             assert or_models["meta-llama/llama-3.3-70b-instruct:free"]["available"] is True
-            assert or_models["openai/gpt-4o"]["available"] is False
+            assert or_models["openai/gpt-4o"]["available"] is True
 
             # Upload image attachment and verify Groq forwards base64 data URI + falls back on 429
             img_up = client.post(
@@ -869,7 +876,8 @@ def test_groq_and_openrouter_discovery_streaming_fallback_and_guard(tmp_path: Pa
                 for b in user_blocks
             )
 
-            # Paid OpenRouter model blocked until approved; free OpenRouter model streams cleanly
+            # Paid OpenRouter model blocked when allow_paid_models is disabled; free OpenRouter model streams cleanly
+            client.patch("/api/settings", json={"ai_models": {"allow_paid_models": False}})
             paid_block = client.post(
                 "/api/chat/stream",
                 json={
@@ -882,6 +890,7 @@ def test_groq_and_openrouter_discovery_streaming_fallback_and_guard(tmp_path: Pa
                 ev == "error" and data.get("code") == "PAID_MODEL_APPROVAL_REQUIRED"
                 for ev, data in _parse_sse(paid_block.text)
             )
+            client.patch("/api/settings", json={"ai_models": {"allow_paid_models": True}})
 
             or_stream = client.post(
                 "/api/chat/stream",

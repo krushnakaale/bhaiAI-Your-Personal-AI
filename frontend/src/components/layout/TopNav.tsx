@@ -114,7 +114,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   const modelButtonLabel = checkingProviders
     ? 'Checking AI models…'
     : currentModel?.display_name ??
-      (selectableCount > 0 ? 'Select AI Model' : 'Configure AI Provider');
+      (selectableCount > 0 ? 'Select AI Model' : 'AI Models Unavailable');
 
   return (
     <header
@@ -186,7 +186,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                   className="text-[10px] font-semibold uppercase tracking-widest"
                   style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
                 >
-                  Cloud AI Models
+                  Available AI Models
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -212,7 +212,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                     className="cursor-pointer text-[11px] underline"
                     style={{ color: 'var(--dia-accent)' }}
                   >
-                    AI Settings
+                    Preferences
                   </button>
                 </div>
               </div>
@@ -226,26 +226,18 @@ export const TopNav: React.FC<TopNavProps> = ({
                   }}
                 >
                   <p className="font-medium" style={{ color: 'var(--dia-text-primary)' }}>
-                    Cloud AI API key required
+                    Managed by KRUTIX Tech
                   </p>
-                  <div className="space-y-1.5 text-[11px]" style={{ color: 'var(--dia-text-muted)' }}>
-                    {providersStatus.providers.map((p) => (
-                      <div key={p.id}>
-                        <strong style={{ color: 'var(--dia-text-secondary)' }}>{p.name}:</strong>{' '}
-                        {p.message}
-                      </div>
-                    ))}
-                  </div>
+                  <p className="text-[11px]" style={{ color: 'var(--dia-text-muted)' }}>
+                    No active AI models are available right now. Please refresh or contact KRUTIX Tech support.
+                  </p>
                   <button
                     type="button"
-                    onClick={() => {
-                      setModelOpen(false);
-                      onOpenDrawer('settings', 'ai_models');
-                    }}
+                    onClick={() => onRefreshProviders()}
                     className="w-full cursor-pointer rounded-[var(--dia-radius-control)] py-1.5 text-xs font-medium text-white"
                     style={{ background: 'var(--dia-gradient-cta)' }}
                   >
-                    Configure Cloud AI Key
+                    Refresh Models
                   </button>
                 </div>
               ) : (

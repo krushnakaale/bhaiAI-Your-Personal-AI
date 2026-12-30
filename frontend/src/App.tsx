@@ -28,7 +28,6 @@ export default function App() {
     syncError,
     hydrate,
     refreshProviders,
-    refreshPollinations,
     refreshUsage,
     resetUsage,
     clearLocalMemories,
@@ -97,8 +96,6 @@ export default function App() {
     hydrateAuth,
     beginKrutixAuth,
     completeKrutixCallback,
-    saveKrutixSecret,
-    removeKrutixSecret,
     logout,
   } = useAuthStore();
 
@@ -525,7 +522,6 @@ export default function App() {
           onUpdate={updateSettings}
           onReset={resetSettings}
           onRefreshProviders={refreshProviders}
-          onRefreshPollinations={refreshPollinations}
           onResetUsage={resetUsage}
           onClearChats={clearAllConversations}
           onAddMemory={addMemory}
@@ -557,8 +553,6 @@ export default function App() {
           authNotice={authNotice}
           onClose={closeAuthModal}
           onBeginAuth={beginKrutixAuth}
-          onSaveSecret={saveKrutixSecret}
-          onRemoveSecret={removeKrutixSecret}
         />
       )}
 

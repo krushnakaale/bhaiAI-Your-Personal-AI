@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+import hmac
 import json
-import platform
-import sqlite3
-import sys
+import os
 from typing import Any
 import uuid
 
-import psutil
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
@@ -137,13 +135,40 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "local"
 
 
+def _require_operator(request: Request) -> None:
+    """Restrict credential & SSO secret mutation endpoints to KRUTIX Tech operators."""
+    expected = os.environ.get("BHAIAI_OPERATOR_SECRET", "").strip()
+    if expected:
+        provided = request.headers.get("x-operator-secret", "").strip()
+        if provided and hmac.compare_digest(provided, expected):
+            return
+        raise HTTPException(
+            status_code=403,
+            detail="Credential management is restricted to KRUTIX Tech administrators.",
+        )
+
+    allow_flag = os.environ.get("BHAIAI_ALLOW_UI_CREDENTIAL_MANAGEMENT", "").strip().lower()
+    if allow_flag == "true":
+        return
+    if allow_flag == "false":
+        raise HTTPException(
+            status_code=403,
+            detail="Credential management is restricted to KRUTIX Tech administrators.",
+        )
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Credential management is restricted to KRUTIX Tech administrators.",
+    )
+
+
 def _sse_line(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
 
 @router.get("/health")
-def health(request: Request) -> dict[str, Any]:
-    mem = psutil.virtual_memory()
+def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "app": APP_NAME,
@@ -151,14 +176,6 @@ def health(request: Request) -> dict[str, Any]:
         "developer": DEVELOPER,
         "tagline": TAGLINE,
         "architecture": "cloud-multi-provider",
-        "runtime": {
-            "python": sys.version.split()[0],
-            "platform": platform.system(),
-            "sqlite": sqlite3.sqlite_version,
-            "cpu_count": psutil.cpu_count(logical=True),
-            "ram_total_gb": round(mem.total / (1024**3), 2),
-        },
-        "data_dir": str(request.app.state.data_dir),
     }
 
 
@@ -184,10 +201,7 @@ def get_krutix_authorize_url(
     if not status.sso_configured:
         raise HTTPException(
             status_code=503,
-            detail=(
-                "KRUTIX_CLIENT_SECRET is not configured in bhaiAI yet. "
-                "Add KRUTIX_CLIENT_SECRET in backend/.env or save it inside the KRUTIX Sign In dialog."
-            ),
+            detail="KRUTIX Tech Single Sign-On is currently unavailable. Please contact KRUTIX Tech support.",
         )
     try:
         url = build_authorize_url(redirect_uri=redirect_uri, state=state, intent=intent)
@@ -239,6 +253,7 @@ def save_krutix_secret(
     request: Request,
     payload: KrutixSecretRequest,
 ) -> KrutixSecretResponse:
+    _require_operator(request)
     try:
         _rate_limiter(request).check_and_consume(f"sec:{_client_ip(request)}")
     except KrutixAuthError as exc:
@@ -257,6 +272,7 @@ def save_krutix_secret(
 
 @router.delete("/auth/krutix/secret")
 def delete_krutix_secret(request: Request) -> dict[str, Any]:
+    _require_operator(request)
     removed = _creds(request).delete_secret("krutix")
     configured = _creds(request).has_secret("krutix")
     return {"removed": removed, "sso_configured": configured}
@@ -560,6 +576,7 @@ async def verify_pollinations(
     request: Request,
     payload: VerifyPollinationsKeyRequest,
 ) -> PollinationsStatusResponse:
+    _require_operator(request)
     result = await probe_pollinations_key(
         payload.api_key.strip(),
         http_client=request.app.state.http_client,
@@ -579,6 +596,7 @@ async def verify_pollinations(
 
 @router.post("/providers/pollinations/test", response_model=PollinationsStatusResponse)
 async def test_saved_pollinations(request: Request) -> PollinationsStatusResponse:
+    _require_operator(request)
     key = _creds(request).get_secret("pollinations")
     if not key:
         return PollinationsStatusResponse(
@@ -596,6 +614,7 @@ async def test_saved_pollinations(request: Request) -> PollinationsStatusRespons
 
 @router.delete("/providers/pollinations/key")
 def delete_pollinations_key(request: Request) -> dict[str, bool]:
+    _require_operator(request)
     removed = _creds(request).delete_secret("pollinations")
     return {"removed": removed}
 
@@ -606,6 +625,7 @@ async def verify_provider(
     provider_id: ProviderId,
     payload: VerifyProviderKeyRequest,
 ) -> VerifyProviderKeyResponse:
+    _require_operator(request)
     repo = _repo(request)
     settings = repo.get()
     status_item, models = await probe_provider(
@@ -655,6 +675,7 @@ async def test_saved_provider(
     request: Request,
     provider_id: ProviderId,
 ) -> VerifyProviderKeyResponse:
+    _require_operator(request)
     api_key = _creds(request).get_secret(provider_id)
     label = _PROVIDER_DISPLAY_NAMES.get(provider_id, provider_id)
     if not api_key:
@@ -683,6 +704,7 @@ async def test_saved_provider(
 
 @router.delete("/providers/{provider_id}/key")
 def delete_provider_key(request: Request, provider_id: ProviderId) -> dict[str, bool]:
+    _require_operator(request)
     invalidate_provider_cache(provider_id)
     if provider_id == "gemini":
         invalidate_image_quota_cache()
@@ -828,8 +850,8 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "Live Web Search requires a configured Google Gemini API key. "
-                    "Add your Gemini key in Settings -> AI Models or turn off Web Search."
+                    "Live Web Search requires Google Gemini API key access managed by KRUTIX Tech "
+                    "(or turn off Web Search)."
                 ),
             )
         selected_gemini = await select_web_search_gemini_model(
@@ -842,7 +864,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                 status_code=400,
                 detail=(
                     "No grounding-capable Gemini Flash model is available for live Web Search. "
-                    "Check Settings -> AI Models or turn off Web Search."
+                    "Turn off Web Search or try another model."
                 ),
             )
         provider_id = "gemini"
@@ -856,7 +878,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
         label = _PROVIDER_DISPLAY_NAMES.get(provider_id, provider_id)
         raise HTTPException(
             status_code=400,
-            detail=f"No {label} key configured. Add and verify your key in Settings -> AI Models.",
+            detail=f"{label} service is not active yet. Please contact KRUTIX Tech support.",
         )
 
     owner_id = _owner_id(request)

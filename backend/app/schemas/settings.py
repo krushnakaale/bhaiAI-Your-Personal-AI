@@ -42,7 +42,7 @@ class AiModelsSettings(BaseModel):
     stream_responses: bool = True
     prefer_free_tier: bool = True
     enable_free_fallback: bool = True
-    allow_paid_models: bool = False
+    allow_paid_models: bool = True
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     timeout_sec: float = Field(default=60.0, ge=5.0, le=300.0)
     monthly_token_limit: int = Field(default=2_000_000, ge=10_000, le=100_000_000)

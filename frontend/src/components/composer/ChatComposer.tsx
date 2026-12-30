@@ -407,14 +407,14 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         >
           <span className="flex items-center gap-2">
             <AlertCircle size={15} className="shrink-0 text-amber-300" />
-            <span>Add a Gemini, Groq, or OpenRouter API key to start chatting.</span>
+            <span>AI service is managed by KRUTIX Tech and is currently unavailable.</span>
           </span>
           <button
             type="button"
             onClick={onOpenAiSettings}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border border-amber-300/35 bg-amber-400/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-400/25"
           >
-            <Settings size={12} /> Configure AI Key
+            <Settings size={12} /> Model Status
           </button>
         </div>
       )}
@@ -713,7 +713,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 ? 'Ask anything to search the live web & cite sources…'
                 : hasReadyProvider
                   ? `Message ${currentModel?.display_name ?? 'bhaiAI'}, drop files, or speak…`
-                  : 'Add your Gemini, Groq, or OpenRouter API key in Settings -> AI Models…'
+                  : 'AI service is temporarily unavailable — managed by KRUTIX Tech…'
           }
           className="w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:opacity-60"
           style={{ color: 'var(--dia-text-primary)', maxHeight: '210px' }}
@@ -817,7 +817,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                       <div>
                         <div className="font-medium">Record voice clip</div>
                         <div className="text-[10px]" style={{ color: 'var(--dia-text-dim)' }}>
-                          Attach spoken audio directly to Gemini
+                          Attach spoken audio clip
                         </div>
                       </div>
                     </button>
@@ -943,7 +943,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               onClick={() => {
                 if (!geminiReady && hasReadyProvider) {
                   setUploadError(
-                    'Live Web Search requires a Google Gemini API key. Configure Gemini in Settings -> AI Models.',
+                    'Live Web Search is currently unavailable for the active KRUTIX Tech model.',
                   );
                   return;
                 }
@@ -956,7 +956,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               title={
                 geminiReady || !hasReadyProvider
                   ? 'Ground answers with live Google Search & clickable source links'
-                  : 'Add a Google Gemini key in Settings -> AI Models to enable Web Search'
+                  : 'Live Web Search is managed by KRUTIX Tech'
               }
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition hover:bg-white/8"
               style={
@@ -1050,7 +1050,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   {currentModel?.display_name ??
                     (selectableModels.length > 0
                       ? 'Select AI Model'
-                      : 'AI key required')}
+                      : 'Service Unavailable')}
                 </span>
                 <ChevronDown size={11} />
               </button>
@@ -1144,7 +1144,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                     ? 'Waiting for file upload to finish…'
                     : hasReadyProvider
                       ? 'Send message'
-                      : 'Configure Cloud AI key first'
+                      : 'AI service currently unavailable'
                 }
                 className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35"
                 style={{ background: 'var(--dia-gradient-cta)' }}
