@@ -115,6 +115,7 @@ class AttachmentRecord:
     mime_type: str
     size_bytes: int
     kind: AttachmentKind
+    owner_id: str = "guest"
 
 
 class UploadValidationError(ValueError):
@@ -186,7 +187,14 @@ class UploadStore:
             raise UploadValidationError("Invalid attachment ID.", 400)
         return attachment_id
 
-    def save(self, *, filename: str, content_type: str | None, data: bytes) -> AttachmentRecord:
+    def save(
+        self,
+        *,
+        filename: str,
+        content_type: str | None,
+        data: bytes,
+        owner_id: str = "guest",
+    ) -> AttachmentRecord:
         if not data:
             raise UploadValidationError("Cannot upload an empty file.", 400)
         if len(data) > MAX_UPLOAD_BYTES:
@@ -205,6 +213,7 @@ class UploadStore:
             mime_type=mime_type,
             size_bytes=len(data),
             kind=kind,
+            owner_id=owner_id,
         )
         bin_path.write_bytes(data)
         meta_path.write_text(
@@ -215,6 +224,7 @@ class UploadStore:
                     "mime_type": record.mime_type,
                     "size_bytes": record.size_bytes,
                     "kind": record.kind,
+                    "owner_id": record.owner_id,
                 },
                 indent=2,
             ),
@@ -222,24 +232,42 @@ class UploadStore:
         )
         return record
 
-    def get(self, attachment_id: str) -> tuple[AttachmentRecord, bytes] | None:
+    def get(
+        self,
+        attachment_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> tuple[AttachmentRecord, bytes] | None:
         clean_id = self._validate_id(attachment_id)
         meta_path = self._dir / f"{clean_id}.meta.json"
         bin_path = self._dir / f"{clean_id}.bin"
         if not meta_path.exists() or not bin_path.exists():
             return None
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        record_owner = str(meta.get("owner_id") or "guest")
+        if owner_id is not None and record_owner != owner_id:
+            raise UploadValidationError(
+                "You do not have permission to access this attachment.",
+                403,
+            )
         record = AttachmentRecord(
             id=str(meta["id"]),
             name=str(meta["name"]),
             mime_type=str(meta["mime_type"]),
             size_bytes=int(meta["size_bytes"]),
             kind=meta["kind"],
+            owner_id=record_owner,
         )
         return record, bin_path.read_bytes()
 
-    def get_text_content(self, attachment_id: str, max_chars: int = MAX_TEXT_DECODE_CHARS) -> str | None:
-        loaded = self.get(attachment_id)
+    def get_text_content(
+        self,
+        attachment_id: str,
+        max_chars: int = MAX_TEXT_DECODE_CHARS,
+        *,
+        owner_id: str | None = None,
+    ) -> str | None:
+        loaded = self.get(attachment_id, owner_id=owner_id)
         if not loaded:
             return None
         record, raw = loaded
@@ -253,11 +281,20 @@ class UploadStore:
             )
         return decoded
 
-    def delete(self, attachment_id: str) -> bool:
+    def delete(self, attachment_id: str, *, owner_id: str | None = None) -> bool:
         try:
             clean_id = self._validate_id(attachment_id)
         except UploadValidationError:
             return False
+        if owner_id is not None:
+            meta_path = self._dir / f"{clean_id}.meta.json"
+            if meta_path.exists():
+                try:
+                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    if str(meta.get("owner_id") or "guest") != owner_id:
+                        return False
+                except Exception:
+                    return False
         deleted = False
         for suffix in (".bin", ".meta.json"):
             target = self._dir / f"{clean_id}{suffix}"

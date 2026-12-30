@@ -139,10 +139,15 @@ function makeConversation(params: {
   };
 }
 
-function loadPersistedConversations(): Conversation[] {
+function getScopedConversationsKey(scope = 'guest'): string {
+  const safe = (scope || 'guest').trim() || 'guest';
+  return `${CONVERSATIONS_STORAGE_KEY}:${safe}`;
+}
+
+function loadPersistedConversations(scope = 'guest'): Conversation[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(CONVERSATIONS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(getScopedConversationsKey(scope));
     if (!raw) return [];
     const parsed = JSON.parse(raw) as Array<Partial<Conversation>>;
     if (!Array.isArray(parsed)) return [];
@@ -170,11 +175,18 @@ function loadPersistedConversations(): Conversation[] {
   }
 }
 
-function savePersistedConversations(conversations: Conversation[]): void {
+function savePersistedConversations(
+  conversations: Conversation[],
+  scopeOverride?: string,
+): void {
   if (typeof window === 'undefined') return;
   try {
+    const scope = scopeOverride ?? useAppStore.getState().accountScope;
     const nonTemporary = conversations.filter((c) => !c.temporary);
-    window.localStorage.setItem(CONVERSATIONS_STORAGE_KEY, JSON.stringify(nonTemporary));
+    window.localStorage.setItem(
+      getScopedConversationsKey(scope),
+      JSON.stringify(nonTemporary),
+    );
   } catch {
     /* ignore storage quota failures */
   }
@@ -220,6 +232,7 @@ export interface ComposerDraftSeed {
 }
 
 interface AppState {
+  accountScope: string;
   conversations: Conversation[];
   activeConversationId: string | null;
   draftTemporary: boolean;
@@ -242,6 +255,7 @@ interface AppState {
   prefillComposer: (seed: Omit<ComposerDraftSeed, 'seq'>) => void;
 
   syncSelectionWithAvailableModels: (models: LiveModelItem[], preferredDefaultModel?: string) => void;
+  setAccountScope: (scope: string) => void;
   hydrateConversations: () => Promise<void>;
   syncWithUrl: () => void;
   clearAllConversations: () => Promise<void>;
@@ -306,7 +320,7 @@ interface AppState {
   stopGeneration: () => void;
 }
 
-const initialConversations = loadPersistedConversations();
+const initialConversations = loadPersistedConversations('guest');
 const initialUrlChatId = getChatIdFromUrl();
 const initialActiveConv = initialUrlChatId
   ? initialConversations.find((c) => c.id === initialUrlChatId) ?? null
@@ -568,6 +582,7 @@ export const useAppStore = create<AppState>((set, get) => {
   };
 
   return {
+    accountScope: 'guest',
     conversations: initialConversations,
     activeConversationId: initialActiveConv?.id ?? null,
     draftTemporary: false,
@@ -596,17 +611,50 @@ export const useAppStore = create<AppState>((set, get) => {
     prefillComposer: (seed) =>
       set({ composerDraftSeed: { ...seed, seq: Date.now() } }),
 
+    setAccountScope: (scope) => {
+      const safeScope = (scope || 'guest').trim() || 'guest';
+      if (activeRequestId) {
+        void api.cancelChat(activeRequestId).catch(() => {});
+      }
+      activeAbortController?.abort();
+      activeAbortController = null;
+      activeRequestId = null;
+
+      const scopedConversations = loadPersistedConversations(safeScope);
+      const urlChatId = getChatIdFromUrl();
+      const matched = urlChatId
+        ? scopedConversations.find((c) => c.id === urlChatId) ?? null
+        : null;
+
+      set({
+        accountScope: safeScope,
+        conversations: scopedConversations,
+        activeConversationId: matched?.id ?? null,
+        draftProviderId: matched?.providerId ?? 'gemini',
+        draftModelId: matched?.modelId ?? '',
+        draftTemporary: matched?.temporary ?? false,
+        activeDrawer: null,
+        mobileSidebarOpen: false,
+        isGenerating: false,
+        chatError: null,
+      });
+    },
+
     hydrateConversations: async () => {
+      const requestedScope = get().accountScope;
       try {
         const localNonTemp = get().conversations.filter((c) => !c.temporary);
         const res =
           localNonTemp.length > 0
             ? await api.syncConversations(localNonTemp)
             : await api.listConversations();
+        if (get().accountScope !== requestedScope) {
+          return;
+        }
         const backendItems = Array.isArray(res.conversations) ? res.conversations : [];
         const tempChats = get().conversations.filter((c) => c.temporary);
         const merged = [...tempChats, ...backendItems];
-        savePersistedConversations(backendItems);
+        savePersistedConversations(backendItems, requestedScope);
 
         const urlChatId = getChatIdFromUrl();
         const currentActive = get().activeConversationId;
@@ -625,10 +673,10 @@ export const useAppStore = create<AppState>((set, get) => {
             draftTemporary: matched.temporary,
           });
         } else {
-          if (urlChatId && !currentActive) {
+          if (urlChatId) {
             syncChatUrl(null, false, true);
           }
-          set({ conversations: merged });
+          set({ conversations: merged, activeConversationId: null });
         }
       } catch {
         /* retain cached localStorage conversations when backend is offline */

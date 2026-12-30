@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
@@ -537,6 +537,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
         loading: false,
       });
       useAppStore.setState({
+        accountScope: 'guest',
         conversations: [],
         activeConversationId: null,
         draftTemporary: false,
@@ -551,6 +552,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
         composerDraftSeed: null,
       });
       useProjectStore.setState({
+        accountScope: 'guest',
         projects: [],
         activeProjectId: null,
         workspaceOpen: false,
@@ -989,7 +991,9 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     expect(screen.getByText('krushna@krutix-tech.example')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Register' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Sign out of KRUTIX account' }));
+    await user.click(screen.getByRole('button', { name: 'Open Profile and Settings' }));
+    const settingsDialog = await screen.findByRole('dialog', { name: 'Settings' });
+    await user.click(within(settingsDialog).getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByText(/Signed out of KRUTIX Tech account/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Register' })).toBeInTheDocument();
     expect(screen.queryByText('Krushna KRUTIX')).not.toBeInTheDocument();
@@ -1070,5 +1074,149 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps sidebar profile card clean without logout icon, places Sign out inside Settings profile section, and isolates chats per KRUTIX account', async () => {
+    let activeUser: { id: string; name: string; email: string } | null = {
+      id: 'usr_krushna',
+      name: 'Krushna',
+      email: 'krushna@krutix-tech.example',
+    };
+
+    const convsByOwner: Record<string, Array<Record<string, unknown>>> = {
+      'user:usr_krushna': [
+        {
+          id: 'conv_krushna_secret',
+          title: 'Krushna Secret Chat',
+          createdAt: '2026-12-30T10:00:00.000Z',
+          updatedAt: '2026-12-30T10:00:00.000Z',
+          pinned: false,
+          archived: false,
+          temporary: false,
+          providerId: 'gemini',
+          modelId: 'gemini-2.5-flash',
+          rootIds: ['u1'],
+          activeRootIndex: 0,
+          nodes: {
+            u1: {
+              id: 'u1',
+              role: 'user',
+              content: 'My private Krushna prompt',
+              createdAt: '2026-12-30T10:00:00.000Z',
+              parentId: null,
+              childrenIds: ['a1'],
+              activeChildIndex: 0,
+              status: 'complete',
+            },
+            a1: {
+              id: 'a1',
+              role: 'assistant',
+              content: 'Private reply only for Krushna.',
+              createdAt: '2026-12-30T10:00:01.000Z',
+              parentId: 'u1',
+              childrenIds: [],
+              activeChildIndex: 0,
+              status: 'complete',
+            },
+          },
+        },
+      ],
+      guest: [],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const owner = activeUser ? `user:${activeUser.id}` : 'guest';
+        if (url.endsWith('/api/auth/session')) {
+          return new Response(
+            JSON.stringify({
+              authenticated: Boolean(activeUser),
+              user: activeUser,
+              sso_configured: true,
+              krutix_base_url: 'http://localhost:3000',
+              client_id: 'bhaiai-web',
+              authorize_endpoint: 'http://localhost:3000/sso/authorize',
+              register_portal_url: 'http://localhost:3000/register',
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/auth/logout') && init?.method === 'POST') {
+          activeUser = null;
+          return new Response(
+            JSON.stringify({
+              authenticated: false,
+              user: null,
+              sso_configured: true,
+              krutix_base_url: 'http://localhost:3000',
+              client_id: 'bhaiai-web',
+              authorize_endpoint: 'http://localhost:3000/sso/authorize',
+              register_portal_url: 'http://localhost:3000/register',
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/conversations/sync') && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({ conversations: convsByOwner[owner] ?? [], count: (convsByOwner[owner] ?? []).length }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/conversations')) {
+          return new Response(
+            JSON.stringify({ conversations: convsByOwner[owner] ?? [], count: (convsByOwner[owner] ?? []).length }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/settings')) {
+          return new Response(JSON.stringify(DEFAULT_SETTINGS), { status: 200 });
+        }
+        if (url.endsWith('/api/providers/status')) {
+          return new Response(JSON.stringify(READY_GEMINI_STATUS), { status: 200 });
+        }
+        if (url.endsWith('/api/usage')) {
+          return new Response(JSON.stringify(EMPTY_USAGE), { status: 200 });
+        }
+        if (url.endsWith('/api/pollinations/status')) {
+          return new Response(JSON.stringify({ configured: false, ok: false, saved: false, message: 'OK', models: [] }), { status: 200 });
+        }
+        if (url.includes('/api/memories')) {
+          return new Response(JSON.stringify({ memories: [], count: 0 }), { status: 200 });
+        }
+        if (url.endsWith('/api/projects')) {
+          return new Response(JSON.stringify({ projects: [], count: 0 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Krushna sees private conversation in sidebar
+    expect(await screen.findByText('Krushna Secret Chat')).toBeInTheDocument();
+
+    // Sidebar footer profile card has NO logout icon; clicking it opens Settings Profile & Security
+    const profileBtn = screen.getByRole('button', { name: 'Open Profile and Settings' });
+    expect(screen.queryByRole('button', { name: 'Sign out of KRUTIX account' })).not.toBeInTheDocument();
+    expect(profileBtn.className).toContain('rounded-[var(--dia-radius-card)]');
+
+    // Open Profile section inside Settings -> verify KRUTIX Profile & Security card + Sign out
+    await user.click(profileBtn);
+    const settingsDialog = await screen.findByRole('dialog', { name: 'Settings' });
+    expect(within(settingsDialog).getByText('KRUTIX Verified')).toBeInTheDocument();
+    expect(within(settingsDialog).getByText('krushna@krutix-tech.example')).toBeInTheDocument();
+
+    // Click Sign out inside the Settings Profile section
+    await user.click(within(settingsDialog).getByRole('button', { name: 'Sign out' }));
+
+    // Krushna's private chat must vanish from UI after logout and guest localStorage remains empty
+    await waitFor(() => {
+      expect(screen.queryByText('Krushna Secret Chat')).not.toBeInTheDocument();
+    });
+    expect(window.localStorage.getItem('bhaiai.conversations.v1:user:usr_krushna')).toContain('Krushna Secret Chat');
+    expect(window.localStorage.getItem('bhaiai.conversations.v1:guest')).toBe('[]');
   });
 });

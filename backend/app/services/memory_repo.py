@@ -101,12 +101,14 @@ class MemoryRepository:
         self._session_factory = session_factory
         self._lock = threading.RLock()
 
-    def list_all(self, query: str = "") -> list[MemoryItem]:
+    def list_all(self, query: str = "", owner_id: str = "guest") -> list[MemoryItem]:
         q = query.strip().lower()
         with self._lock:
             with self._session_factory() as session:
                 rows = session.scalars(
-                    select(MemoryRecord).order_by(
+                    select(MemoryRecord)
+                    .where(MemoryRecord.user_id == owner_id)
+                    .order_by(
                         desc(MemoryRecord.pinned),
                         desc(MemoryRecord.updated_at),
                     )
@@ -120,14 +122,16 @@ class MemoryRepository:
                     if q in item.content.lower() or q in item.category.lower()
                 ]
 
-    def create(self, payload: MemoryCreateRequest) -> MemoryItem:
+    def create(self, payload: MemoryCreateRequest, owner_id: str = "guest") -> MemoryItem:
         clean = _validate_safe_memory(payload.content)
         now = _now_iso()
         normalized = clean.lower()
 
         with self._lock:
             with self._session_factory() as session:
-                existing_rows = session.scalars(select(MemoryRecord)).all()
+                existing_rows = session.scalars(
+                    select(MemoryRecord).where(MemoryRecord.user_id == owner_id)
+                ).all()
                 for row in existing_rows:
                     if row.content.strip().lower() == normalized:
                         row.category = payload.category
@@ -138,6 +142,7 @@ class MemoryRepository:
 
                 record = MemoryRecord(
                     id=f"mem_{uuid.uuid4().hex[:10]}",
+                    user_id=owner_id,
                     content=clean,
                     category=payload.category,
                     pinned=bool(payload.pinned),
@@ -148,11 +153,16 @@ class MemoryRepository:
                 session.commit()
                 return _to_item(record)
 
-    def update(self, memory_id: str, payload: MemoryUpdateRequest) -> MemoryItem | None:
+    def update(
+        self,
+        memory_id: str,
+        payload: MemoryUpdateRequest,
+        owner_id: str = "guest",
+    ) -> MemoryItem | None:
         with self._lock:
             with self._session_factory() as session:
                 row = session.get(MemoryRecord, memory_id)
-                if row is None:
+                if row is None or row.user_id != owner_id:
                     return None
                 if payload.content is not None:
                     row.content = _validate_safe_memory(payload.content)
@@ -164,28 +174,37 @@ class MemoryRepository:
                 session.commit()
                 return _to_item(row)
 
-    def delete(self, memory_id: str) -> bool:
+    def delete(self, memory_id: str, owner_id: str = "guest") -> bool:
         with self._lock:
             with self._session_factory() as session:
                 row = session.get(MemoryRecord, memory_id)
-                if row is None:
+                if row is None or row.user_id != owner_id:
                     return False
                 session.delete(row)
                 session.commit()
                 return True
 
-    def clear_all(self) -> int:
+    def clear_all(self, owner_id: str = "guest") -> int:
         with self._lock:
             with self._session_factory() as session:
-                deleted = session.query(MemoryRecord).delete()
+                deleted = (
+                    session.query(MemoryRecord)
+                    .filter(MemoryRecord.user_id == owner_id)
+                    .delete()
+                )
                 session.commit()
                 return int(deleted or 0)
 
-    def retrieve_for_query(self, query: str, limit: int = 8) -> list[MemoryItem]:
+    def retrieve_for_query(
+        self,
+        query: str,
+        limit: int = 8,
+        owner_id: str = "guest",
+    ) -> list[MemoryItem]:
         """Return pinned memories plus top keyword-matched/recent memories up to limit."""
         if limit <= 0:
             return []
-        all_items = self.list_all()
+        all_items = self.list_all(owner_id=owner_id)
         if not all_items:
             return []
 

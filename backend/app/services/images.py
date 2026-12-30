@@ -323,6 +323,7 @@ async def _try_gemini_image(
     aspect_ratio: AspectRatio,
     reference_attachment_ids: list[str],
     upload_store: UploadStore,
+    owner_id: str = "guest",
     timeout_sec: float,
     http_client: httpx.AsyncClient | None,
 ) -> tuple[ImageGenerateResponse | None, str | None, bool]:
@@ -330,7 +331,7 @@ async def _try_gemini_image(
     base_url = get_gemini_base_url()
     parts: list[dict[str, Any]] = []
     for att_id in reference_attachment_ids:
-        loaded = upload_store.get(att_id)
+        loaded = upload_store.get(att_id, owner_id=owner_id)
         if not loaded:
             continue
         record, raw_bytes = loaded
@@ -413,6 +414,7 @@ async def _try_gemini_image(
                 filename=f"gemini-image-{int(time.time())}-{idx + 1}.{ext}",
                 content_type=mime_type,
                 data=raw_img,
+                owner_id=owner_id,
             )
             saved_attachments.append(
                 AttachmentItem(
@@ -463,6 +465,7 @@ async def _generate_via_pollinations(
     image_model: str | None,
     pollinations_key: str | None,
     upload_store: UploadStore,
+    owner_id: str = "guest",
     notice: str | None,
     timeout_sec: float,
     http_client: httpx.AsyncClient | None,
@@ -566,6 +569,7 @@ async def _generate_via_pollinations(
         filename=f"bhaiai-{style}-{seed}.{ext}",
         content_type=content_type.split(";", 1)[0].strip(),
         data=resp.content,
+        owner_id=owner_id,
     )
     return ImageGenerateResponse(
         ok=True,
@@ -605,6 +609,7 @@ async def generate_image_asset(
     pollinations_key: str | None = None,
     settings: BhaiAISettings,
     upload_store: UploadStore,
+    owner_id: str = "guest",
     http_client: httpx.AsyncClient | None = None,
 ) -> ImageGenerateResponse:
     """Generate realistic AI images via Gemini Prompt Director + Gemini Nano Banana / Pollinations Studio."""
@@ -672,6 +677,7 @@ async def generate_image_asset(
                         aspect_ratio=aspect_ratio,
                         reference_attachment_ids=ref_ids,
                         upload_store=upload_store,
+                        owner_id=owner_id,
                         timeout_sec=settings.ai_models.timeout_sec,
                         http_client=http_client,
                     )
@@ -713,6 +719,7 @@ async def generate_image_asset(
             image_model=image_model,
             pollinations_key=pollinations_key,
             upload_store=upload_store,
+            owner_id=owner_id,
             notice=notice,
             timeout_sec=settings.ai_models.timeout_sec,
             http_client=http_client,

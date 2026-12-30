@@ -10,6 +10,8 @@ import {
   Info,
   KeyRound,
   Loader2,
+  Lock,
+  LogOut,
   Palette,
   Pencil,
   Pin,
@@ -17,6 +19,7 @@ import {
   Plus,
   Power,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Trash2,
   UserCheck,
@@ -28,6 +31,7 @@ import type {
   BhaiAISettings,
   DeepPartial,
   DiaAtmosphere,
+  KrutixUserItem,
   MemoryCategory,
   MemoryItem,
   PollinationsStatusResponse,
@@ -50,6 +54,9 @@ interface SettingsModalProps {
   persistedChatCount?: number;
   backendOnline: boolean;
   syncError: string | null;
+  authUser?: KrutixUserItem | null;
+  onOpenAuthModal?: (intent: 'login' | 'register') => void;
+  onLogout?: () => void;
   onClose: () => void;
   onUpdate: (patch: DeepPartial<BhaiAISettings>) => Promise<void>;
   onReset: () => Promise<void>;
@@ -410,6 +417,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   persistedChatCount = 0,
   backendOnline,
   syncError,
+  authUser = null,
+  onOpenAuthModal,
+  onLogout,
   onClose,
   onUpdate,
   onReset,
@@ -977,64 +987,160 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {section === 'personalization' && (
-              <Group title="User Profile & Tone" hint="Included in system instructions sent to your Cloud AI model.">
-                <Row label="Display name">
-                  <input
-                    value={settings.personalization.display_name}
-                    onChange={(e) =>
-                      void onUpdate({ personalization: { display_name: e.target.value } })
-                    }
-                    aria-label="Display name"
-                    className="w-48 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs outline-none"
-                    style={{
-                      borderColor: 'var(--dia-border)',
-                      background: 'var(--dia-bg-input)',
-                    }}
-                  />
-                </Row>
-                <Row label="Role / focus">
-                  <input
-                    value={settings.personalization.preferred_role}
-                    onChange={(e) =>
-                      void onUpdate({ personalization: { preferred_role: e.target.value } })
-                    }
-                    aria-label="Preferred role"
-                    className="w-48 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs outline-none"
-                    style={{
-                      borderColor: 'var(--dia-border)',
-                      background: 'var(--dia-bg-input)',
-                    }}
-                  />
-                </Row>
-                <Row label="Response tone">
-                  <SelectControl
-                    label="Response tone"
-                    value={settings.personalization.tone_style}
-                    options={[
-                      ['balanced', 'Clear & Structured (Balanced)'],
-                      ['concise', 'Direct & Crisp (Concise)'],
-                      ['mentor', 'Step-by-Step Guide'],
-                      ['technical', 'Technical Deep-Dive'],
-                    ]}
-                    onChange={(v) =>
-                      void onUpdate({
-                        personalization: {
-                          tone_style: v as BhaiAISettings['personalization']['tone_style'],
-                        },
-                      })
-                    }
-                  />
-                </Row>
-                <Row label="Include profile in AI prompt">
-                  <Switch
-                    checked={settings.personalization.enable_personalization}
-                    label="Enable personalization"
-                    onChange={(v) =>
-                      void onUpdate({ personalization: { enable_personalization: v } })
-                    }
-                  />
-                </Row>
-              </Group>
+              <div className="space-y-4">
+                <Group
+                  title="Profile & Security"
+                  hint="Chats, memories, uploads, and workspaces are isolated strictly per KRUTIX account."
+                >
+                  {authUser ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white"
+                          style={{ background: 'var(--dia-gradient-cta)' }}
+                        >
+                          {(authUser.name || authUser.email || 'K').slice(0, 1).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="truncate text-xs font-semibold"
+                              style={{ color: 'var(--dia-text-primary)' }}
+                            >
+                              {authUser.name}
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                              <ShieldCheck size={11} />
+                              KRUTIX Verified
+                            </span>
+                          </div>
+                          <p
+                            className="truncate text-[11px]"
+                            style={{ color: 'var(--dia-text-muted)' }}
+                          >
+                            {authUser.email}
+                          </p>
+                          <p
+                            className="mt-0.5 inline-flex items-center gap-1 text-[10px]"
+                            style={{ color: 'var(--dia-text-dim)' }}
+                          >
+                            <Lock size={10} />
+                            Private account scope active ({persistedChatCount} isolated chat
+                            {persistedChatCount === 1 ? '' : 's'})
+                          </p>
+                        </div>
+                      </div>
+                      {onLogout && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onLogout();
+                            onClose();
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
+                        >
+                          <LogOut size={13} />
+                          Sign out
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                      <div>
+                        <div className="text-xs font-medium">Guest session</div>
+                        <p className="text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
+                          Sign in with your KRUTIX Tech account to keep private chats and memories strictly isolated to your account.
+                        </p>
+                      </div>
+                      {onOpenAuthModal && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenAuthModal('login');
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] px-3 py-1.5 text-xs font-medium text-white"
+                            style={{ background: 'var(--dia-gradient-cta)' }}
+                          >
+                            Sign in
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenAuthModal('register');
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border px-3 py-1.5 text-xs font-medium"
+                            style={{ borderColor: 'var(--dia-border)' }}
+                          >
+                            Register
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </Group>
+
+                <Group title="User Profile & Tone" hint="Included in system instructions sent to your Cloud AI model.">
+                  <Row label="Display name">
+                    <input
+                      value={settings.personalization.display_name}
+                      onChange={(e) =>
+                        void onUpdate({ personalization: { display_name: e.target.value } })
+                      }
+                      aria-label="Display name"
+                      className="w-48 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs outline-none"
+                      style={{
+                        borderColor: 'var(--dia-border)',
+                        background: 'var(--dia-bg-input)',
+                      }}
+                    />
+                  </Row>
+                  <Row label="Role / focus">
+                    <input
+                      value={settings.personalization.preferred_role}
+                      onChange={(e) =>
+                        void onUpdate({ personalization: { preferred_role: e.target.value } })
+                      }
+                      aria-label="Preferred role"
+                      className="w-48 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-xs outline-none"
+                      style={{
+                        borderColor: 'var(--dia-border)',
+                        background: 'var(--dia-bg-input)',
+                      }}
+                    />
+                  </Row>
+                  <Row label="Response tone">
+                    <SelectControl
+                      label="Response tone"
+                      value={settings.personalization.tone_style}
+                      options={[
+                        ['balanced', 'Clear & Structured (Balanced)'],
+                        ['concise', 'Direct & Crisp (Concise)'],
+                        ['mentor', 'Step-by-Step Guide'],
+                        ['technical', 'Technical Deep-Dive'],
+                      ]}
+                      onChange={(v) =>
+                        void onUpdate({
+                          personalization: {
+                            tone_style: v as BhaiAISettings['personalization']['tone_style'],
+                          },
+                        })
+                      }
+                    />
+                  </Row>
+                  <Row label="Include profile in AI prompt">
+                    <Switch
+                      checked={settings.personalization.enable_personalization}
+                      label="Enable personalization"
+                      onChange={(v) =>
+                        void onUpdate({ personalization: { enable_personalization: v } })
+                      }
+                    />
+                  </Row>
+                </Group>
+              </div>
             )}
 
             {section === 'custom_instructions' && (

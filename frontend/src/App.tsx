@@ -31,6 +31,8 @@ export default function App() {
     refreshPollinations,
     refreshUsage,
     resetUsage,
+    clearLocalMemories,
+    refreshMemories,
     addMemory,
     updateMemory,
     deleteMemory,
@@ -59,6 +61,7 @@ export default function App() {
     clearChatError,
     prefillComposer,
     syncSelectionWithAvailableModels,
+    setAccountScope,
     hydrateConversations,
     syncWithUrl,
     clearAllConversations,
@@ -104,6 +107,7 @@ export default function App() {
     activeProjectId,
     workspaceOpen,
     selectedContextPaths,
+    setProjectScope,
     hydrateProjects,
     toggleWorkspace,
     selectProject,
@@ -115,10 +119,18 @@ export default function App() {
     [projects, activeProjectId],
   );
 
+  const ownerScope = useMemo(
+    () =>
+      authHydrated
+        ? authStatus.authenticated && authStatus.user
+          ? `user:${authStatus.user.id}`
+          : 'guest'
+        : null,
+    [authHydrated, authStatus.authenticated, authStatus.user],
+  );
+
   useEffect(() => {
     void hydrate();
-    void hydrateConversations();
-    void hydrateProjects();
     if (
       typeof window !== 'undefined' &&
       window.location.pathname === '/auth/krutix/callback'
@@ -128,7 +140,25 @@ export default function App() {
     } else {
       void hydrateAuth();
     }
-  }, [completeKrutixCallback, hydrate, hydrateAuth, hydrateConversations, hydrateProjects]);
+  }, [completeKrutixCallback, hydrate, hydrateAuth]);
+
+  useEffect(() => {
+    if (!ownerScope) return;
+    setAccountScope(ownerScope);
+    setProjectScope(ownerScope);
+    clearLocalMemories();
+    void hydrateConversations();
+    void hydrateProjects();
+    void refreshMemories();
+  }, [
+    clearLocalMemories,
+    hydrateConversations,
+    hydrateProjects,
+    ownerScope,
+    refreshMemories,
+    setAccountScope,
+    setProjectScope,
+  ]);
 
   useEffect(() => {
     if (
@@ -338,7 +368,6 @@ export default function App() {
           setMobileSidebarOpen(false);
           openAuthModal(intent);
         }}
-        onLogout={() => void logout()}
         onToggleWorkspace={() => {
           setMobileSidebarOpen(false);
           toggleWorkspace();
@@ -486,6 +515,12 @@ export default function App() {
           persistedChatCount={conversations.filter((c) => !c.temporary).length}
           backendOnline={backendOnline}
           syncError={syncError}
+          authUser={authStatus.authenticated ? authStatus.user : null}
+          onOpenAuthModal={(intent) => {
+            closeDrawer();
+            openAuthModal(intent);
+          }}
+          onLogout={() => void logout()}
           onClose={closeDrawer}
           onUpdate={updateSettings}
           onReset={resetSettings}

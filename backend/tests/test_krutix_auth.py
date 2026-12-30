@@ -18,6 +18,7 @@ class _MockKrutixState:
     def __init__(self) -> None:
         self.expected_secret = "krutix_sso_super_secret_key_12345"
         self.valid_codes: set[str] = {"one_time_code_abc123"}
+        self.code_users: dict[str, dict[str, Any]] = {}
         self.exchange_calls: list[dict[str, Any]] = []
 
 
@@ -59,18 +60,19 @@ def _start_mock_krutix_server(state: _MockKrutixState) -> tuple[ThreadingHTTPSer
                 return
 
             state.valid_codes.remove(code)
+            user_payload = state.code_users.get(code) or {
+                "id": "usr_krutix_01",
+                "name": "Krushna Kale",
+                "email": "krushna@krutix-tech.example",
+                "emailVerified": True,
+                "joinedAt": "2026-12-30T10:00:00.000Z",
+                "provider": "google",
+            }
             self._send_json(
                 200,
                 {
                     "ok": True,
-                    "user": {
-                        "id": "usr_krutix_01",
-                        "name": "Krushna Kale",
-                        "email": "krushna@krutix-tech.example",
-                        "emailVerified": True,
-                        "joinedAt": "2026-12-30T10:00:00.000Z",
-                        "provider": "google",
-                    },
+                    "user": user_payload,
                 },
             )
 
@@ -192,5 +194,193 @@ def test_krutix_sso_lifecycle_and_security_guards(tmp_path: Path, monkeypatch) -
 
             after_out = client2.get("/api/auth/session")
             assert after_out.json()["authenticated"] is False
+    finally:
+        server.shutdown()
+
+
+def test_per_user_isolation_csrf_headers_and_rate_limit(tmp_path: Path, monkeypatch) -> None:
+    mock_state = _MockKrutixState()
+    mock_state.valid_codes = {"code_krushna", "code_other"}
+    mock_state.code_users = {
+        "code_krushna": {
+            "id": "usr_krushna",
+            "name": "Krushna",
+            "email": "krushna@krutix-tech.example",
+            "emailVerified": True,
+            "joinedAt": "2026-12-30T10:00:00.000Z",
+            "provider": "google",
+        },
+        "code_other": {
+            "id": "usr_other",
+            "name": "Other User",
+            "email": "other@krutix-tech.example",
+            "emailVerified": True,
+            "joinedAt": "2026-12-30T10:05:00.000Z",
+            "provider": "google",
+        },
+    }
+    server, port = _start_mock_krutix_server(mock_state)
+    monkeypatch.setenv("KRUTIX_BASE_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("KRUTIX_CLIENT_ID", "bhaiai-web")
+    monkeypatch.setenv("KRUTIX_CLIENT_SECRET", mock_state.expected_secret)
+
+    workspace_root = tmp_path / "workspaces"
+    workspace_root.mkdir()
+    (workspace_root / "krushna_app").mkdir()
+
+    try:
+        # 1) Guest data must never bleed into authenticated KRUTIX users
+        with TestClient(create_app(data_dir=tmp_path)) as guest_client:
+            guest_conv = guest_client.put(
+                "/api/conversations/conv_guest_1",
+                json={
+                    "id": "conv_guest_1",
+                    "title": "Guest Draft",
+                    "createdAt": "2026-12-30T10:00:00Z",
+                    "updatedAt": "2026-12-30T10:00:00Z",
+                    "providerId": "gemini",
+                    "modelId": "gemini-2.5-flash",
+                    "nodes": {},
+                    "rootIds": [],
+                },
+            )
+            assert guest_conv.status_code == 200
+            assert guest_conv.headers.get("x-content-type-options") == "nosniff"
+            assert guest_conv.headers.get("x-frame-options") == "DENY"
+            assert "no-store" in (guest_conv.headers.get("cache-control") or "")
+
+        # 2) Sign in as Krushna -> create private chat, memory, upload, and project
+        with TestClient(create_app(data_dir=tmp_path)) as krushna_client:
+            kr_cb = krushna_client.post(
+                "/api/auth/krutix/callback",
+                json={"code": "code_krushna", "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback"},
+            )
+            assert kr_cb.status_code == 200
+            krushna_cookie = kr_cb.cookies.get("bhaiai_krutix_session")
+            assert krushna_cookie
+
+            # Does NOT see Guest's chat
+            assert krushna_client.get("/api/conversations").json()["conversations"] == []
+
+            assert (
+                krushna_client.put(
+                    "/api/conversations/conv_krushna_private",
+                    json={
+                        "id": "conv_krushna_private",
+                        "title": "Krushna Private Strategy",
+                        "createdAt": "2026-12-30T10:01:00Z",
+                        "updatedAt": "2026-12-30T10:01:00Z",
+                        "providerId": "gemini",
+                        "modelId": "gemini-2.5-flash",
+                        "nodes": {},
+                        "rootIds": [],
+                    },
+                ).status_code
+                == 200
+            )
+            mem_resp = krushna_client.post(
+                "/api/memories",
+                json={"content": "Krushna private architectural preference", "category": "preference"},
+            )
+            assert mem_resp.status_code == 200
+            krushna_mem_id = mem_resp.json()["id"]
+
+            upload_resp = krushna_client.post(
+                "/api/uploads",
+                params={"filename": "secret_notes.txt"},
+                content=b"Krushna confidential spec",
+                headers={"Content-Type": "text/plain"},
+            )
+            assert upload_resp.status_code == 200
+            krushna_upload_id = upload_resp.json()["id"]
+
+            proj_resp = krushna_client.post(
+                "/api/projects",
+                json={"name": "Krushna App", "root_path": str(workspace_root / "krushna_app")},
+            )
+            assert proj_resp.status_code == 200
+            krushna_proj_id = proj_resp.json()["id"]
+
+        # 3) Sign in as another user -> strictly zero access to Krushna's resources
+        with TestClient(create_app(data_dir=tmp_path)) as other_client:
+            ot_cb = other_client.post(
+                "/api/auth/krutix/callback",
+                json={"code": "code_other", "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback"},
+            )
+            assert ot_cb.status_code == 200
+
+            assert other_client.get("/api/conversations").json()["conversations"] == []
+            assert other_client.get("/api/memories").json()["memories"] == []
+            assert other_client.get("/api/projects").json()["projects"] == []
+
+            # Direct ID access attempts fail cleanly
+            assert (
+                other_client.put(
+                    "/api/conversations/conv_krushna_private",
+                    json={
+                        "id": "conv_krushna_private",
+                        "title": "Hijacked Title",
+                        "createdAt": "2026-12-30T10:02:00Z",
+                        "updatedAt": "2026-12-30T10:02:00Z",
+                        "providerId": "gemini",
+                        "modelId": "gemini-2.5-flash",
+                        "nodes": {},
+                        "rootIds": [],
+                    },
+                ).status_code
+                == 403
+            )
+            del_conv = other_client.delete("/api/conversations/conv_krushna_private")
+            assert del_conv.status_code == 200
+            assert del_conv.json() == {"deleted": False}
+            assert other_client.get(f"/api/uploads/{krushna_upload_id}").status_code == 403
+            del_upload = other_client.delete(f"/api/uploads/{krushna_upload_id}")
+            assert del_upload.status_code == 200
+            assert del_upload.json() == {"deleted": False}
+            assert (
+                other_client.patch(
+                    f"/api/memories/{krushna_mem_id}",
+                    json={"content": "Tampered"},
+                ).status_code
+                == 404
+            )
+            del_mem = other_client.delete(f"/api/memories/{krushna_mem_id}")
+            assert del_mem.status_code == 200
+            assert del_mem.json() == {"deleted": False}
+            assert other_client.get(f"/api/projects/{krushna_proj_id}/tree").status_code == 404
+
+        # Guest after logout cannot see Krushna's data either, plus rate limiter
+        with TestClient(create_app(data_dir=tmp_path)) as anon_client:
+            anon_convs = anon_client.get("/api/conversations").json()["conversations"]
+            assert [c["id"] for c in anon_convs] == ["conv_guest_1"]
+            assert anon_client.get(f"/api/uploads/{krushna_upload_id}").status_code == 403
+
+            # Rate limiter enforces 429 on excessive auth requests
+            statuses = [
+                anon_client.get(
+                    "/api/auth/krutix/url",
+                    params={
+                        "intent": "login",
+                        "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback",
+                        "state": "nonce_rate_limit_1234",
+                    },
+                ).status_code
+                for _ in range(30)
+            ]
+            assert 429 in statuses
+
+        # Krushna session still owns everything intact + CSRF guard blocks untrusted Origin
+        with TestClient(create_app(data_dir=tmp_path)) as restored_krushna:
+            restored_krushna.cookies.set("bhaiai_krutix_session", krushna_cookie)
+            kr_convs = restored_krushna.get("/api/conversations").json()["conversations"]
+            assert [c["id"] for c in kr_convs] == ["conv_krushna_private"]
+            assert kr_convs[0]["title"] == "Krushna Private Strategy"
+            assert restored_krushna.get(f"/api/uploads/{krushna_upload_id}").status_code == 200
+
+            csrf_blocked = restored_krushna.post(
+                "/api/auth/logout",
+                headers={"Origin": "https://evil.attacker.example"},
+            )
+            assert csrf_blocked.status_code == 403
     finally:
         server.shutdown()

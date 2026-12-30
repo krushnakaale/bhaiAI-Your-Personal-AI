@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
 import threading
+import time
 from urllib.parse import urlencode, urlparse
 
 import httpx
@@ -99,6 +100,31 @@ def build_authorize_url(
         }
     )
     return f"{base_url}/sso/authorize?{query}"
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-memory rate limiter for auth and secret configuration endpoints."""
+
+    def __init__(self, max_requests: int = 25, window_sec: float = 60.0) -> None:
+        self._max_requests = max_requests
+        self._window_sec = window_sec
+        self._buckets: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def check_and_consume(self, key: str) -> None:
+        now = time.monotonic()
+        cutoff = now - self._window_sec
+        with self._lock:
+            entries = [ts for ts in self._buckets.get(key, []) if ts > cutoff]
+            if len(entries) >= self._max_requests:
+                self._buckets[key] = entries
+                raise KrutixAuthError(
+                    "Too many authentication attempts. Please wait a minute and retry.",
+                    status_code=429,
+                    code="RATE_LIMITED",
+                )
+            entries.append(now)
+            self._buckets[key] = entries
 
 
 class KrutixAuthRepository:

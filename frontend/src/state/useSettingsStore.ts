@@ -139,6 +139,7 @@ interface SettingsState {
   refreshPollinations: () => Promise<PollinationsStatusResponse>;
   refreshUsage: () => Promise<void>;
   resetUsage: () => Promise<void>;
+  clearLocalMemories: () => void;
   refreshMemories: (query?: string) => Promise<void>;
   addMemory: (payload: {
     content: string;
@@ -178,6 +179,7 @@ function saveCachedSettings(settings: BhaiAISettings): void {
 }
 
 let latestUpdateSeq = 0;
+let latestMemorySeq = 0;
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settings: loadCachedSettings(),
@@ -268,9 +270,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
   },
 
+  clearLocalMemories: () => {
+    latestMemorySeq += 1;
+    set({ memories: [] });
+  },
+
   refreshMemories: async (query = '') => {
+    const seq = ++latestMemorySeq;
     try {
       const res = await api.listMemories(query);
+      if (seq !== latestMemorySeq) return;
       set({ memories: res.memories });
     } catch {
       /* ignore transient fetch failure */

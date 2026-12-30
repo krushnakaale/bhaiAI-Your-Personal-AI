@@ -80,6 +80,35 @@ const CodeFence: React.FC<{
   );
 };
 
+function sanitizeMarkdownHref(href?: string): string | null {
+  if (!href) return null;
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('#')) return trimmed;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  const normalized = Array.from(trimmed)
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return code > 31 && code !== 127 && !/\s/.test(ch);
+    })
+    .join('');
+  if (!/^(https?:|mailto:)/i.test(normalized)) {
+    return null;
+  }
+  if (/^mailto:/i.test(normalized)) {
+    return normalized;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export const MarkdownRenderer: React.FC<{ content: string }> = ({ content }) => {
   return (
     <div className="bhaiai-prose">
@@ -87,6 +116,29 @@ export const MarkdownRenderer: React.FC<{ content: string }> = ({ content }) => 
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex, rehypeHighlight]}
         components={{
+          a({ href, children }) {
+            const safeHref = sanitizeMarkdownHref(href);
+            if (!safeHref) {
+              return (
+                <span
+                  className="underline decoration-dotted opacity-80"
+                  title="Blocked unsafe link protocol"
+                >
+                  {children}
+                </span>
+              );
+            }
+            const isExternal = /^https?:/i.test(safeHref);
+            return (
+              <a
+                href={safeHref}
+                target={isExternal ? '_blank' : undefined}
+                rel={isExternal ? 'noopener noreferrer' : undefined}
+              >
+                {children}
+              </a>
+            );
+          },
           pre({ children }) {
             return <>{children}</>;
           },

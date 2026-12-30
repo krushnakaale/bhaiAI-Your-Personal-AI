@@ -26,7 +26,7 @@ from app.config import (
 from app.db import create_db_session_factory
 from app.security.credentials import CredentialStore
 from app.services.conversations_repo import ConversationsRepository
-from app.services.krutix_auth import KrutixAuthRepository
+from app.services.krutix_auth import KrutixAuthRepository, SlidingWindowRateLimiter
 from app.services.memory_repo import MemoryRepository
 from app.services.projects_repo import ProjectsRepository
 from app.services.providers import ActiveStreamRegistry
@@ -52,6 +52,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         app_instance.state.memory_repo = MemoryRepository(session_factory)
         app_instance.state.projects_repo = ProjectsRepository(resolved_dir, session_factory)
         app_instance.state.krutix_auth = KrutixAuthRepository(session_factory)
+        app_instance.state.auth_rate_limiter = SlidingWindowRateLimiter()
         app_instance.state.credentials = CredentialStore(resolved_dir)
         app_instance.state.active_streams = ActiveStreamRegistry()
         app_instance.state.uploads = UploadStore(resolved_dir)
@@ -62,6 +63,43 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             await http_client.aclose()
 
     app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
+
+    @app.middleware("http")
+    async def security_and_csrf_middleware(request: Request, call_next):
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/"):
+            origin = request.headers.get("origin", "").strip().rstrip("/")
+            if origin:
+                allowed = set(get_cors_origins())
+                host = request.headers.get("host", "").strip()
+                same_host = f"{request.url.scheme}://{host}" if host else ""
+                if "*" not in allowed and origin not in allowed and origin != same_host:
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "Cross-origin state-changing request rejected by CSRF guard."},
+                    )
+
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(), microphone=(self), geolocation=()",
+        )
+        if any(
+            request.url.path.startswith(prefix)
+            for prefix in (
+                "/api/auth",
+                "/api/conversations",
+                "/api/memories",
+                "/api/usage",
+                "/api/providers",
+                "/api/settings",
+                "/api/projects",
+            )
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.middleware("http")
     async def optional_access_gate(request: Request, call_next):

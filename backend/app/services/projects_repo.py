@@ -170,23 +170,25 @@ class ProjectsRepository:
         self._session_factory = session_factory
         self._lock = threading.RLock()
 
-    def list_projects(self) -> list[ProjectItem]:
+    def list_projects(self, owner_id: str = "guest") -> list[ProjectItem]:
         with self._lock:
             with self._session_factory() as session:
                 rows = session.scalars(
-                    select(ProjectRecord).order_by(desc(ProjectRecord.updated_at))
+                    select(ProjectRecord)
+                    .where(ProjectRecord.user_id == owner_id)
+                    .order_by(desc(ProjectRecord.updated_at))
                 ).all()
                 return [_to_item(r) for r in rows]
 
-    def get_project(self, project_id: str) -> ProjectItem:
+    def get_project(self, project_id: str, owner_id: str = "guest") -> ProjectItem:
         with self._lock:
             with self._session_factory() as session:
                 row = session.get(ProjectRecord, project_id)
-                if row is None:
+                if row is None or row.user_id != owner_id:
                     raise ProjectWorkspaceError("Project workspace not found.", 404)
                 return _to_item(row)
 
-    def create_project(self, payload: ProjectCreateRequest) -> ProjectItem:
+    def create_project(self, payload: ProjectCreateRequest, owner_id: str = "guest") -> ProjectItem:
         clean_name = payload.name.strip()
         if not clean_name:
             raise ProjectWorkspaceError("Project name cannot be empty.", 400)
@@ -226,7 +228,10 @@ class ProjectsRepository:
         with self._lock:
             with self._session_factory() as session:
                 existing = session.scalar(
-                    select(ProjectRecord).where(ProjectRecord.root_path == root_str)
+                    select(ProjectRecord).where(
+                        ProjectRecord.user_id == owner_id,
+                        ProjectRecord.root_path == root_str,
+                    )
                 )
                 if existing is not None:
                     existing.name = clean_name
@@ -248,6 +253,7 @@ class ProjectsRepository:
 
                 record = ProjectRecord(
                     id=f"proj_{uuid.uuid4().hex[:10]}",
+                    user_id=owner_id,
                     name=clean_name,
                     root_path=root_str,
                     description=payload.description.strip(),
@@ -258,18 +264,23 @@ class ProjectsRepository:
                 session.commit()
                 return _to_item(record)
 
-    def delete_project(self, project_id: str) -> bool:
+    def delete_project(self, project_id: str, owner_id: str = "guest") -> bool:
         with self._lock:
             with self._session_factory() as session:
                 row = session.get(ProjectRecord, project_id)
-                if row is None:
+                if row is None or row.user_id != owner_id:
                     return False
                 session.delete(row)
                 session.commit()
                 return True
 
-    def create_folder(self, project_id: str, rel_path: str) -> ProjectFolderResponse:
-        project = self.get_project(project_id)
+    def create_folder(
+        self,
+        project_id: str,
+        rel_path: str,
+        owner_id: str = "guest",
+    ) -> ProjectFolderResponse:
+        project = self.get_project(project_id, owner_id=owner_id)
         root = Path(project.rootPath)
         if not root.is_dir():
             raise ProjectWorkspaceError("Project root directory missing on disk.", 404)
@@ -292,8 +303,9 @@ class ProjectsRepository:
         self,
         project_id: str,
         max_entries: int = 300,
+        owner_id: str = "guest",
     ) -> tuple[ProjectItem, list[ProjectTreeEntry], bool]:
-        project = self.get_project(project_id)
+        project = self.get_project(project_id, owner_id=owner_id)
         root = Path(project.rootPath)
         if not root.is_dir():
             raise ProjectWorkspaceError(
@@ -342,8 +354,9 @@ class ProjectsRepository:
         project_id: str,
         rel_path: str,
         max_bytes: int = 180_000,
+        owner_id: str = "guest",
     ) -> ProjectFileResponse:
-        project = self.get_project(project_id)
+        project = self.get_project(project_id, owner_id=owner_id)
         root = Path(project.rootPath)
         clean_rel, target = _resolve_safe_project_path(root, rel_path)
         if not target.is_file():
@@ -368,8 +381,9 @@ class ProjectsRepository:
         self,
         project_id: str,
         changes: list[ProjectFileProposal],
+        owner_id: str = "guest",
     ) -> list[ProjectFileDiff]:
-        project = self.get_project(project_id)
+        project = self.get_project(project_id, owner_id=owner_id)
         root = Path(project.rootPath)
         if not root.is_dir():
             raise ProjectWorkspaceError("Project root directory missing on disk.", 404)
@@ -414,10 +428,11 @@ class ProjectsRepository:
         self,
         project_id: str,
         changes: list[ProjectFileProposal],
+        owner_id: str = "guest",
     ) -> ProjectApplyResponse:
-        project = self.get_project(project_id)
+        project = self.get_project(project_id, owner_id=owner_id)
         root = Path(project.rootPath)
-        previews = self.preview_changes(project_id, changes)
+        previews = self.preview_changes(project_id, changes, owner_id=owner_id)
 
         backup_root_rel: str | None = None
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -457,8 +472,9 @@ class ProjectsRepository:
         project_id: str,
         selected_paths: list[str] | None = None,
         max_total_chars: int = 18_000,
+        owner_id: str = "guest",
     ) -> str:
-        project, entries, truncated = self.list_tree(project_id, max_entries=200)
+        project, entries, truncated = self.list_tree(project_id, max_entries=200, owner_id=owner_id)
         tree_lines = [
             f"- [{e.kind}] {e.path}" for e in entries[:120]
         ]
@@ -476,7 +492,12 @@ class ProjectsRepository:
             if remaining <= 200:
                 break
             try:
-                loaded = self.read_file(project_id, rel, max_bytes=min(remaining, 12_000))
+                loaded = self.read_file(
+                    project_id,
+                    rel,
+                    max_bytes=min(remaining, 12_000),
+                    owner_id=owner_id,
+                )
                 snippet = loaded.content[:remaining]
                 remaining -= len(snippet)
                 parts.append(f"File `{loaded.path}`:\n```\n{snippet}\n```")
@@ -485,8 +506,8 @@ class ProjectsRepository:
 
         return "\n\n".join(parts)
 
-    def build_zip_archive(self, project_id: str) -> tuple[str, bytes]:
-        project, entries, _ = self.list_tree(project_id, max_entries=500)
+    def build_zip_archive(self, project_id: str, owner_id: str = "guest") -> tuple[str, bytes]:
+        project, entries, _ = self.list_tree(project_id, max_entries=500, owner_id=owner_id)
         root_resolved = Path(project.rootPath).resolve()
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:

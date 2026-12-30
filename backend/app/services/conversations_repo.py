@@ -28,7 +28,7 @@ class ConversationsRepository:
         except Exception:
             return None
 
-    def _write_row(self, session: Session, conv: ConversationPayload) -> None:
+    def _write_row(self, session: Session, conv: ConversationPayload, owner_id: str) -> None:
         clean = conv.model_copy(update={"temporary": False})
         payload_json = clean.model_dump_json()
         existing = session.get(ConversationRecord, clean.id)
@@ -36,6 +36,7 @@ class ConversationsRepository:
             session.add(
                 ConversationRecord(
                     id=clean.id,
+                    user_id=owner_id,
                     title=clean.title or "New Chat",
                     pinned=bool(clean.pinned),
                     archived=bool(clean.archived),
@@ -46,6 +47,8 @@ class ConversationsRepository:
                 )
             )
         else:
+            if existing.user_id != owner_id:
+                raise PermissionError("You do not have permission to access this conversation.")
             existing.title = clean.title or "New Chat"
             existing.pinned = bool(clean.pinned)
             existing.archived = bool(clean.archived)
@@ -54,9 +57,11 @@ class ConversationsRepository:
             existing.payload_json = payload_json
             existing.updated_at = clean.updatedAt
 
-    def _query_all(self, session: Session) -> list[ConversationPayload]:
+    def _query_all(self, session: Session, owner_id: str) -> list[ConversationPayload]:
         rows = session.scalars(
-            select(ConversationRecord).order_by(
+            select(ConversationRecord)
+            .where(ConversationRecord.user_id == owner_id)
+            .order_by(
                 desc(ConversationRecord.pinned),
                 desc(ConversationRecord.updated_at),
             )
@@ -68,21 +73,25 @@ class ConversationsRepository:
                 items.append(parsed)
         return items
 
-    def list_all(self) -> list[ConversationPayload]:
+    def list_all(self, owner_id: str = "guest") -> list[ConversationPayload]:
         with self._lock:
             with self._session_factory() as session:
-                return self._query_all(session)
+                return self._query_all(session, owner_id)
 
-    def upsert(self, conv: ConversationPayload) -> ConversationPayload:
+    def upsert(self, conv: ConversationPayload, owner_id: str = "guest") -> ConversationPayload:
         if conv.temporary:
             raise ValueError("Temporary conversations cannot be persisted.")
         with self._lock:
             with self._session_factory() as session:
-                self._write_row(session, conv)
+                self._write_row(session, conv, owner_id)
                 session.commit()
                 return conv.model_copy(update={"temporary": False})
 
-    def sync_batch(self, items: list[ConversationPayload]) -> list[ConversationPayload]:
+    def sync_batch(
+        self,
+        items: list[ConversationPayload],
+        owner_id: str = "guest",
+    ) -> list[ConversationPayload]:
         with self._lock:
             with self._session_factory() as session:
                 changed = False
@@ -90,26 +99,32 @@ class ConversationsRepository:
                     if conv.temporary:
                         continue
                     existing = session.get(ConversationRecord, conv.id)
+                    if existing is not None and existing.user_id != owner_id:
+                        continue
                     if existing is None or conv.updatedAt >= existing.updated_at:
-                        self._write_row(session, conv)
+                        self._write_row(session, conv, owner_id)
                         changed = True
                 if changed:
                     session.commit()
-                return self._query_all(session)
+                return self._query_all(session, owner_id)
 
-    def delete(self, conversation_id: str) -> bool:
+    def delete(self, conversation_id: str, owner_id: str = "guest") -> bool:
         with self._lock:
             with self._session_factory() as session:
                 existing = session.get(ConversationRecord, conversation_id)
-                if existing is None:
+                if existing is None or existing.user_id != owner_id:
                     return False
                 session.delete(existing)
                 session.commit()
                 return True
 
-    def clear_all(self) -> int:
+    def clear_all(self, owner_id: str = "guest") -> int:
         with self._lock:
             with self._session_factory() as session:
-                deleted = session.query(ConversationRecord).delete()
+                deleted = (
+                    session.query(ConversationRecord)
+                    .filter(ConversationRecord.user_id == owner_id)
+                    .delete()
+                )
                 session.commit()
                 return int(deleted or 0)

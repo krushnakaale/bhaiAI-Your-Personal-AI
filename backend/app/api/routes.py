@@ -68,6 +68,7 @@ from app.services.krutix_auth import (
     SESSION_COOKIE_NAME,
     KrutixAuthError,
     KrutixAuthRepository,
+    SlidingWindowRateLimiter,
     build_authorize_url,
 )
 from app.services.memory_repo import MemoryRepository
@@ -119,6 +120,23 @@ def _krutix_auth(request: Request) -> KrutixAuthRepository:
     return request.app.state.krutix_auth
 
 
+def _rate_limiter(request: Request) -> SlidingWindowRateLimiter:
+    return request.app.state.auth_rate_limiter
+
+
+def _owner_id(request: Request) -> str:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = _krutix_auth(request).get_user_for_session(token)
+    return f"user:{user.id}" if user is not None else "guest"
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    return request.client.host if request.client else "local"
+
+
 def _sse_line(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
@@ -158,6 +176,10 @@ def get_krutix_authorize_url(
     state: str = Query(min_length=8, max_length=500),
     intent: AuthIntent = Query(default="login"),
 ) -> KrutixAuthorizeUrlResponse:
+    try:
+        _rate_limiter(request).check_and_consume(f"url:{_client_ip(request)}")
+    except KrutixAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     status = _krutix_auth(request).build_status(user=None, credentials=_creds(request))
     if not status.sso_configured:
         raise HTTPException(
@@ -182,6 +204,7 @@ async def exchange_krutix_callback(
 ) -> KrutixAuthStatusResponse:
     auth_repo = _krutix_auth(request)
     try:
+        _rate_limiter(request).check_and_consume(f"cb:{_client_ip(request)}")
         session_token, user = await auth_repo.exchange_code(
             code=payload.code,
             redirect_uri=payload.redirect_uri,
@@ -216,6 +239,10 @@ def save_krutix_secret(
     request: Request,
     payload: KrutixSecretRequest,
 ) -> KrutixSecretResponse:
+    try:
+        _rate_limiter(request).check_and_consume(f"sec:{_client_ip(request)}")
+    except KrutixAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     clean = payload.client_secret.strip()
     if len(clean) < 16:
         raise HTTPException(status_code=400, detail="KRUTIX SSO client secret must be at least 16 characters.")
@@ -282,7 +309,8 @@ def reset_usage(request: Request) -> UsageStatsResponse:
 
 @router.get("/conversations", response_model=ConversationsListResponse)
 def list_conversations(request: Request) -> ConversationsListResponse:
-    items = _conversations(request).list_all()
+    owner_id = _owner_id(request)
+    items = _conversations(request).list_all(owner_id=owner_id)
     return ConversationsListResponse(conversations=items, count=len(items))
 
 
@@ -291,7 +319,8 @@ def sync_conversations(
     request: Request,
     payload: ConversationsSyncRequest,
 ) -> ConversationsListResponse:
-    items = _conversations(request).sync_batch(payload.conversations)
+    owner_id = _owner_id(request)
+    items = _conversations(request).sync_batch(payload.conversations, owner_id=owner_id)
     return ConversationsListResponse(conversations=items, count=len(items))
 
 
@@ -305,30 +334,34 @@ def save_conversation(
         raise HTTPException(status_code=400, detail="Conversation ID mismatch.")
     if payload.temporary:
         raise HTTPException(status_code=400, detail="Temporary conversations are not persisted.")
-    return _conversations(request).upsert(payload)
+    owner_id = _owner_id(request)
+    try:
+        return _conversations(request).upsert(payload, owner_id=owner_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @router.delete("/conversations/{conversation_id}")
 def delete_conversation_record(request: Request, conversation_id: str) -> dict[str, bool]:
-    deleted = _conversations(request).delete(conversation_id)
+    deleted = _conversations(request).delete(conversation_id, owner_id=_owner_id(request))
     return {"deleted": deleted}
 
 
 @router.delete("/conversations")
 def clear_conversations(request: Request) -> dict[str, int]:
-    deleted_count = _conversations(request).clear_all()
+    deleted_count = _conversations(request).clear_all(owner_id=_owner_id(request))
     return {"deleted_count": deleted_count}
 
 
 @router.get("/memories", response_model=MemoriesListResponse)
 def list_memories(request: Request, q: str = Query(default="")) -> MemoriesListResponse:
-    items = _memories(request).list_all(q)
+    items = _memories(request).list_all(q, owner_id=_owner_id(request))
     return MemoriesListResponse(memories=items, count=len(items))
 
 
 @router.get("/memories/export")
 def export_memories(request: Request) -> JSONResponse:
-    items = [item.model_dump() for item in _memories(request).list_all()]
+    items = [item.model_dump() for item in _memories(request).list_all(owner_id=_owner_id(request))]
     return JSONResponse(
         content={"memories": items, "count": len(items)},
         headers={"Content-Disposition": 'attachment; filename="bhaiai-memories.json"'},
@@ -338,7 +371,7 @@ def export_memories(request: Request) -> JSONResponse:
 @router.post("/memories", response_model=MemoryItem)
 def create_memory(request: Request, payload: MemoryCreateRequest) -> MemoryItem:
     try:
-        return _memories(request).create(payload)
+        return _memories(request).create(payload, owner_id=_owner_id(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -350,7 +383,7 @@ def update_memory(
     payload: MemoryUpdateRequest,
 ) -> MemoryItem:
     try:
-        updated = _memories(request).update(memory_id, payload)
+        updated = _memories(request).update(memory_id, payload, owner_id=_owner_id(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if updated is None:
@@ -360,40 +393,43 @@ def update_memory(
 
 @router.delete("/memories/{memory_id}")
 def delete_memory(request: Request, memory_id: str) -> dict[str, bool]:
-    deleted = _memories(request).delete(memory_id)
+    deleted = _memories(request).delete(memory_id, owner_id=_owner_id(request))
     return {"deleted": deleted}
 
 
 @router.delete("/memories")
 def clear_memories(request: Request) -> dict[str, int]:
-    deleted_count = _memories(request).clear_all()
+    deleted_count = _memories(request).clear_all(owner_id=_owner_id(request))
     return {"deleted_count": deleted_count}
 
 
 @router.get("/projects", response_model=ProjectsListResponse)
 def list_projects(request: Request) -> ProjectsListResponse:
-    items = _projects(request).list_projects()
+    items = _projects(request).list_projects(owner_id=_owner_id(request))
     return ProjectsListResponse(projects=items, count=len(items))
 
 
 @router.post("/projects", response_model=ProjectItem)
 def create_or_open_project(request: Request, payload: ProjectCreateRequest) -> ProjectItem:
     try:
-        return _projects(request).create_project(payload)
+        return _projects(request).create_project(payload, owner_id=_owner_id(request))
     except ProjectWorkspaceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.delete("/projects/{project_id}")
 def delete_project(request: Request, project_id: str) -> dict[str, bool]:
-    removed = _projects(request).delete_project(project_id)
+    removed = _projects(request).delete_project(project_id, owner_id=_owner_id(request))
     return {"removed": removed}
 
 
 @router.get("/projects/{project_id}/tree", response_model=ProjectTreeResponse)
 def project_tree(request: Request, project_id: str) -> ProjectTreeResponse:
     try:
-        project, entries, truncated = _projects(request).list_tree(project_id)
+        project, entries, truncated = _projects(request).list_tree(
+            project_id,
+            owner_id=_owner_id(request),
+        )
         return ProjectTreeResponse(project=project, entries=entries, truncated=truncated)
     except ProjectWorkspaceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -406,7 +442,7 @@ def read_project_file(
     path: str = Query(min_length=1, max_length=400),
 ) -> ProjectFileResponse:
     try:
-        return _projects(request).read_file(project_id, path)
+        return _projects(request).read_file(project_id, path, owner_id=_owner_id(request))
     except ProjectWorkspaceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -418,7 +454,11 @@ def preview_project_changes(
     payload: ProjectPreviewRequest,
 ) -> ProjectPreviewResponse:
     try:
-        results = _projects(request).preview_changes(project_id, payload.changes)
+        results = _projects(request).preview_changes(
+            project_id,
+            payload.changes,
+            owner_id=_owner_id(request),
+        )
         return ProjectPreviewResponse(results=results)
     except ProjectWorkspaceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -431,7 +471,11 @@ def apply_project_changes(
     payload: ProjectPreviewRequest,
 ) -> ProjectApplyResponse:
     try:
-        return _projects(request).apply_changes(project_id, payload.changes)
+        return _projects(request).apply_changes(
+            project_id,
+            payload.changes,
+            owner_id=_owner_id(request),
+        )
     except ProjectWorkspaceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -443,7 +487,11 @@ def create_project_folder(
     payload: ProjectFolderCreateRequest,
 ) -> ProjectFolderResponse:
     try:
-        return _projects(request).create_folder(project_id, payload.path)
+        return _projects(request).create_folder(
+            project_id,
+            payload.path,
+            owner_id=_owner_id(request),
+        )
     except ProjectWorkspaceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -451,7 +499,10 @@ def create_project_folder(
 @router.get("/projects/{project_id}/archive")
 def download_project_archive(request: Request, project_id: str) -> Response:
     try:
-        filename, archive_bytes = _projects(request).build_zip_archive(project_id)
+        filename, archive_bytes = _projects(request).build_zip_archive(
+            project_id,
+            owner_id=_owner_id(request),
+        )
     except ProjectWorkspaceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return Response(
@@ -646,11 +697,13 @@ async def upload_attachment(
 ) -> AttachmentItem:
     raw_bytes = await request.body()
     content_type = request.headers.get("content-type", "")
+    owner_id = _owner_id(request)
     try:
         record = _uploads(request).save(
             filename=filename,
             content_type=content_type,
             data=raw_bytes,
+            owner_id=owner_id,
         )
     except UploadValidationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -666,8 +719,9 @@ async def upload_attachment(
 
 @router.get("/uploads/{attachment_id}")
 def get_attachment(request: Request, attachment_id: str) -> Response:
+    owner_id = _owner_id(request)
     try:
-        loaded = _uploads(request).get(attachment_id)
+        loaded = _uploads(request).get(attachment_id, owner_id=owner_id)
     except UploadValidationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     if not loaded:
@@ -686,7 +740,10 @@ def get_attachment(request: Request, attachment_id: str) -> Response:
 
 @router.delete("/uploads/{attachment_id}")
 def delete_attachment(request: Request, attachment_id: str) -> dict[str, bool]:
-    deleted = _uploads(request).delete(attachment_id)
+    try:
+        deleted = _uploads(request).delete(attachment_id, owner_id=_owner_id(request))
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return {"deleted": deleted}
 
 
@@ -699,6 +756,7 @@ async def generate_image(
     settings = repo.get()
     api_key = _creds(request).get_secret("gemini")
     pollinations_key = _creds(request).get_secret("pollinations")
+    owner_id = _owner_id(request)
     try:
         result = await generate_image_asset(
             prompt=payload.prompt,
@@ -714,8 +772,11 @@ async def generate_image(
             pollinations_key=pollinations_key,
             settings=settings,
             upload_store=_uploads(request),
+            owner_id=owner_id,
             http_client=request.app.state.http_client,
         )
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except ImageGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -798,6 +859,15 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
             detail=f"No {label} key configured. Add and verify your key in Settings -> AI Models.",
         )
 
+    owner_id = _owner_id(request)
+    upload_store = _uploads(request)
+    for msg in payload.messages:
+        for att_id in msg.attachment_ids:
+            try:
+                upload_store.get(att_id, owner_id=owner_id)
+            except UploadValidationError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
     cancel_event = registry.register(req_id)
     memory_snippets: list[str] = []
     if settings.memory.enabled:
@@ -808,6 +878,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
         matched_memories = _memories(request).retrieve_for_query(
             latest_user_text,
             limit=settings.memory.max_injected,
+            owner_id=owner_id,
         )
         memory_snippets = [f"[{m.category}] {m.content}" for m in matched_memories]
 
@@ -817,6 +888,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
             project_context = _projects(request).build_context_snippet(
                 payload.project_id,
                 payload.context_files,
+                owner_id=owner_id,
             )
         except ProjectWorkspaceError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -855,7 +927,8 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                     memory_snippets=memory_snippets,
                     project_context=project_context,
                     web_search=payload.web_search,
-                    upload_store=_uploads(request),
+                    upload_store=upload_store,
+                    owner_id=owner_id,
                     http_client=request.app.state.http_client,
                 )
             else:
@@ -871,7 +944,8 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                     response_style=payload.response_style,
                     memory_snippets=memory_snippets,
                     project_context=project_context,
-                    upload_store=_uploads(request),
+                    upload_store=upload_store,
+                    owner_id=owner_id,
                     http_client=request.app.state.http_client,
                 )
 

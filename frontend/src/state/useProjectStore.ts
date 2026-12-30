@@ -11,7 +11,13 @@ import type {
 
 const ACTIVE_PROJECT_KEY = 'bhaiai.activeProjectId.v1';
 
+function getScopedProjectKey(scope: string): string {
+  const safeScope = (scope || 'guest').trim() || 'guest';
+  return `${ACTIVE_PROJECT_KEY}:${safeScope}`;
+}
+
 interface ProjectState {
+  accountScope: string;
   projects: ProjectItem[];
   activeProjectId: string | null;
   workspaceOpen: boolean;
@@ -32,6 +38,7 @@ interface ProjectState {
   setWorkspaceOpen: (open: boolean) => void;
   toggleWorkspace: () => void;
   clearProjectError: () => void;
+  setProjectScope: (scope: string) => void;
   hydrateProjects: () => Promise<void>;
   selectProject: (projectId: string | null) => Promise<void>;
   createOrOpenProject: (payload: {
@@ -51,9 +58,12 @@ interface ProjectState {
 }
 
 export const useProjectStore = create<ProjectState>((set, get) => ({
+  accountScope: 'guest',
   projects: [],
   activeProjectId:
-    typeof window !== 'undefined' ? window.localStorage.getItem(ACTIVE_PROJECT_KEY) : null,
+    typeof window !== 'undefined'
+      ? window.localStorage.getItem(getScopedProjectKey('guest'))
+      : null,
   workspaceOpen: false,
   tree: [],
   treeTruncated: false,
@@ -73,14 +83,44 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   toggleWorkspace: () => set((s) => ({ workspaceOpen: !s.workspaceOpen })),
   clearProjectError: () => set({ projectError: null }),
 
+  setProjectScope: (scope) => {
+    const safeScope = (scope || 'guest').trim() || 'guest';
+    const nextActiveId =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(getScopedProjectKey(safeScope))
+        : null;
+    set({
+      accountScope: safeScope,
+      projects: [],
+      activeProjectId: nextActiveId,
+      workspaceOpen: false,
+      tree: [],
+      treeTruncated: false,
+      selectedContextPaths: [],
+      viewedFilePath: null,
+      viewedFileContent: '',
+      loadingTree: false,
+      projectError: null,
+      pendingProposals: [],
+      previewDiffs: [],
+      diffModalOpen: false,
+      applyingChanges: false,
+      lastApplyResult: null,
+    });
+  },
+
   hydrateProjects: async () => {
+    const requestedScope = get().accountScope;
     try {
       const res = await api.listProjects();
+      if (get().accountScope !== requestedScope) {
+        return;
+      }
       const projects = Array.isArray(res.projects) ? res.projects : [];
       const storedId = get().activeProjectId;
       const validActive = projects.find((p) => p.id === storedId) ? storedId : null;
       if (!validActive && typeof window !== 'undefined') {
-        window.localStorage.removeItem(ACTIVE_PROJECT_KEY);
+        window.localStorage.removeItem(getScopedProjectKey(requestedScope));
       }
       set({ projects, activeProjectId: validActive });
       if (validActive) {
@@ -93,8 +133,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   selectProject: async (projectId) => {
     if (typeof window !== 'undefined') {
-      if (projectId) window.localStorage.setItem(ACTIVE_PROJECT_KEY, projectId);
-      else window.localStorage.removeItem(ACTIVE_PROJECT_KEY);
+      const storageKey = getScopedProjectKey(get().accountScope);
+      if (projectId) window.localStorage.setItem(storageKey, projectId);
+      else window.localStorage.removeItem(storageKey);
     }
     set({
       activeProjectId: projectId,

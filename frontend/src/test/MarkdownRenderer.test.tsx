@@ -44,4 +44,24 @@ describe('MarkdownRenderer', () => {
     // Chart rendered via SVG
     expect(screen.getByRole('img', { name: 'Phase Progress' })).toBeInTheDocument();
   });
+
+  it('allows safe external links with noopener and neutralizes dangerous javascript/data links', () => {
+    const content = [
+      '[Safe Docs](https://example.com/docs)',
+      '[Evil XSS](javascript:alert(1))',
+      '[Data XSS](data:text/html,<script>alert(1)</script>)',
+    ].join(' ');
+
+    render(<MarkdownRenderer content={content} />);
+
+    const safeLink = screen.getByRole('link', { name: 'Safe Docs' });
+    expect(safeLink).toHaveAttribute('href', 'https://example.com/docs');
+    expect(safeLink).toHaveAttribute('target', '_blank');
+    expect(safeLink).toHaveAttribute('rel', 'noopener noreferrer');
+
+    expect(screen.queryByRole('link', { name: 'Evil XSS' })).not.toBeInTheDocument();
+    expect(screen.getByText('Evil XSS')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Data XSS' })).not.toBeInTheDocument();
+    expect(screen.getByText('Data XSS')).toBeInTheDocument();
+  });
 });

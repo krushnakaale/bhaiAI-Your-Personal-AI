@@ -24,7 +24,7 @@ from app.schemas.chat import (
 )
 from app.schemas.settings import BhaiAISettings
 from app.security.credentials import CredentialStore, redact_secrets
-from app.services.uploads import UploadStore
+from app.services.uploads import UploadStore, UploadValidationError
 
 GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 GROQ_DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
@@ -862,6 +862,7 @@ MAX_TOTAL_INLINE_BYTES = 16 * 1024 * 1024
 def _build_gemini_contents(
     messages: list[ChatMessageInput],
     upload_store: UploadStore | None,
+    owner_id: str = "guest",
 ) -> list[dict[str, Any]]:
     chat_turns = [m for m in messages if m.role in ("user", "assistant")]
     if not chat_turns:
@@ -874,13 +875,21 @@ def _build_gemini_contents(
     for msg in reversed(chat_turns):
         parts: list[dict[str, Any]] = []
         for att_id in msg.attachment_ids:
-            loaded = upload_store.get(att_id) if upload_store else None
+            try:
+                loaded = upload_store.get(att_id, owner_id=owner_id) if upload_store else None
+            except UploadValidationError:
+                parts.append({"text": f"[Attachment {att_id} is restricted]"})
+                continue
             if not loaded:
                 parts.append({"text": f"[Attachment {att_id} is no longer stored on disk]"})
                 continue
             record, raw_bytes = loaded
             if record.kind == "text":
-                text_body = upload_store.get_text_content(att_id) if upload_store else ""
+                text_body = (
+                    upload_store.get_text_content(att_id, owner_id=owner_id)
+                    if upload_store
+                    else ""
+                )
                 parts.append(
                     {
                         "text": (
@@ -965,6 +974,7 @@ async def _stream_single_gemini_model(
     model_id: str,
     messages: list[ChatMessageInput],
     upload_store: UploadStore | None,
+    owner_id: str = "guest",
     system_prompt: str,
     temperature: float,
     timeout_sec: float,
@@ -975,7 +985,7 @@ async def _stream_single_gemini_model(
 ) -> AsyncIterator[tuple[str, dict[str, Any], int | None, str | None]]:
     """Yield (event, data, retryable_http_status, suggested_model) from one Gemini stream."""
     base_url = get_gemini_base_url()
-    contents = _build_gemini_contents(messages, upload_store)
+    contents = _build_gemini_contents(messages, upload_store, owner_id=owner_id)
     if not contents:
         yield (
             "error",
@@ -1223,6 +1233,7 @@ async def stream_gemini_chat(
     project_context: str | None = None,
     web_search: bool = False,
     upload_store: UploadStore | None = None,
+    owner_id: str = "guest",
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[StreamTokenEvent]:
     """Stream Gemini chat immediately with lazy cached fallback on 429, retirement, or initial stall."""
@@ -1303,6 +1314,7 @@ async def stream_gemini_chat(
             model_id=active_model,
             messages=messages,
             upload_store=upload_store,
+            owner_id=owner_id,
             system_prompt=system_prompt,
             temperature=temperature,
             timeout_sec=timeout_sec,
@@ -1361,6 +1373,7 @@ def _build_openai_messages(
     messages: list[ChatMessageInput],
     upload_store: UploadStore | None,
     system_prompt: str,
+    owner_id: str = "guest",
 ) -> list[dict[str, Any]]:
     chat_turns = [m for m in messages if m.role in ("user", "assistant")]
     if not chat_turns:
@@ -1379,13 +1392,21 @@ def _build_openai_messages(
         blocks: list[dict[str, Any]] = []
         text_notes: list[str] = []
         for att_id in msg.attachment_ids:
-            loaded = upload_store.get(att_id) if upload_store else None
+            try:
+                loaded = upload_store.get(att_id, owner_id=owner_id) if upload_store else None
+            except UploadValidationError:
+                text_notes.append(f"[Attachment {att_id} is restricted]")
+                continue
             if not loaded:
                 text_notes.append(f"[Attachment {att_id} is no longer stored on disk]")
                 continue
             record, raw_bytes = loaded
             if record.kind == "text":
-                text_body = upload_store.get_text_content(att_id) if upload_store else ""
+                text_body = (
+                    upload_store.get_text_content(att_id, owner_id=owner_id)
+                    if upload_store
+                    else ""
+                )
                 text_notes.append(
                     f"[Attached file: {record.name} ({record.mime_type})]\n```\n{text_body or ''}\n```"
                 )
@@ -1597,6 +1618,7 @@ async def stream_openai_chat(
     memory_snippets: list[str] | None = None,
     project_context: str | None = None,
     upload_store: UploadStore | None = None,
+    owner_id: str = "guest",
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[StreamTokenEvent]:
     """Stream Groq / OpenRouter chat with OpenRouter free-tier enforcement & 429 fallback."""
@@ -1619,7 +1641,12 @@ async def stream_openai_chat(
         memory_snippets=memory_snippets,
         project_context=project_context,
     )
-    openai_messages = _build_openai_messages(messages, upload_store, system_prompt)
+    openai_messages = _build_openai_messages(
+        messages,
+        upload_store,
+        system_prompt,
+        owner_id=owner_id,
+    )
     if not openai_messages:
         yield StreamTokenEvent(
             "error",

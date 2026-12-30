@@ -4,7 +4,6 @@ import {
   Check,
   FolderCode,
   LogIn,
-  LogOut,
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
@@ -40,7 +39,6 @@ interface SidebarProps {
   onDeleteConversation: (id: string) => void;
   onOpenDrawer: (drawer: ActiveDrawer, section?: SettingsSectionId) => void;
   onOpenAuthModal?: (intent: 'login' | 'register') => void;
-  onLogout?: () => void;
   onToggleWorkspace?: () => void;
   workspaceOpen?: boolean;
 }
@@ -256,7 +254,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteConversation,
   onOpenDrawer,
   onOpenAuthModal,
-  onLogout,
   onToggleWorkspace,
   workspaceOpen = false,
 }) => {
@@ -459,57 +456,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
         style={{ borderColor: 'var(--dia-border-subtle)' }}
       >
         {authUser ? (
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onOpenDrawer('settings', 'personalization')}
-              aria-label="Open Profile and Settings"
-              title="Profile & Settings"
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[var(--dia-radius-control)] px-2 py-2 text-left transition hover:bg-white/8"
+          <button
+            type="button"
+            onClick={() => onOpenDrawer('settings', 'personalization')}
+            aria-label="Open Profile and Settings"
+            title="Profile & Settings"
+            className="flex w-full cursor-pointer items-center gap-2.5 rounded-[var(--dia-radius-card)] border px-2.5 py-2 text-left transition hover:bg-white/8"
+            style={{
+              borderColor: 'var(--dia-border)',
+              background: 'var(--dia-bg-surface)',
+            }}
+          >
+            <div
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+              style={{ background: 'var(--dia-gradient-cta)' }}
             >
-              <div
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-                style={{ background: 'var(--dia-gradient-cta)' }}
-              >
-                {initials}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1">
-                  <span
-                    className="truncate text-xs font-medium"
-                    style={{ color: 'var(--dia-text-primary)' }}
-                  >
-                    {effectiveName}
-                  </span>
-                  <ShieldCheck
-                    size={12}
-                    className="shrink-0"
-                    style={{ color: 'var(--dia-accent)' }}
-                    aria-label="KRUTIX verified account"
-                  />
-                </div>
-                <div
-                  className="truncate text-[10px]"
-                  style={{ color: 'var(--dia-text-dim)' }}
+              {initials}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1">
+                <span
+                  className="truncate text-xs font-medium"
+                  style={{ color: 'var(--dia-text-primary)' }}
                 >
-                  {authUser.email || preferredRole}
-                </div>
+                  {effectiveName}
+                </span>
+                <ShieldCheck
+                  size={12}
+                  className="shrink-0"
+                  style={{ color: 'var(--dia-accent)' }}
+                  aria-label="KRUTIX verified account"
+                />
               </div>
-            </button>
-
-            {onLogout && (
-              <button
-                type="button"
-                onClick={onLogout}
-                title="Sign out of KRUTIX Tech account"
-                aria-label="Sign out of KRUTIX account"
-                className="cursor-pointer rounded-[var(--dia-radius-control)] p-2 transition hover:bg-white/10"
-                style={{ color: 'var(--dia-text-muted)' }}
+              <div
+                className="truncate text-[10px]"
+                style={{ color: 'var(--dia-text-dim)' }}
               >
-                <LogOut size={15} />
-              </button>
-            )}
-          </div>
+                {authUser.email || preferredRole}
+              </div>
+            </div>
+          </button>
         ) : (
           <div className="space-y-1.5">
             {onOpenAuthModal && (
