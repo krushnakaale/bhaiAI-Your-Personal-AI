@@ -84,15 +84,16 @@ def get_static_dist_dir() -> Path | None:
     return None
 
 
-def load_local_env() -> None:
-    """Populate environment variables from local .env files when not running pytest."""
+def _read_local_env_map() -> dict[str, str]:
+    """Read key=value entries from local .env files when not running under pytest."""
     if os.environ.get("PYTEST_CURRENT_TEST"):
-        return
+        return {}
+    values: dict[str, str] = {}
     for env_path in (PROJECT_ROOT / "backend" / ".env", PROJECT_ROOT / ".env"):
         if not env_path.is_file():
             continue
         try:
-            lines = env_path.read_text(encoding="utf-8").splitlines()
+            lines = env_path.read_text(encoding="utf-8-sig").splitlines()
         except OSError:
             continue
         for raw_line in lines:
@@ -102,13 +103,28 @@ def load_local_env() -> None:
             key, val = line.split("=", 1)
             key = key.strip()
             val = val.strip().strip('"').strip("'")
-            if key and key not in os.environ:
-                os.environ[key] = val
+            if key and key not in values:
+                values[key] = val
+    return values
+
+
+def _get_config_value(key: str, default: str = "") -> str:
+    env_file_val = _read_local_env_map().get(key, "").strip()
+    if env_file_val:
+        return env_file_val
+    return os.environ.get(key, default).strip()
+
+
+def load_local_env() -> None:
+    """Populate environment variables from local .env files when not running pytest."""
+    for key, val in _read_local_env_map().items():
+        if key not in os.environ:
+            os.environ[key] = val
 
 
 def get_krutix_base_url() -> str:
     """Return the KRUTIX Tech auth portal base URL."""
-    raw = os.environ.get("KRUTIX_BASE_URL", "https://krutix-tech.vercel.app").strip().rstrip("/")
+    raw = _get_config_value("KRUTIX_BASE_URL", "https://krutix-tech.vercel.app").rstrip("/")
     if raw.startswith(("https://", "http://")):
         return raw
     return "https://krutix-tech.vercel.app"
@@ -116,7 +132,7 @@ def get_krutix_base_url() -> str:
 
 def get_krutix_client_id() -> str:
     """Return the registered KRUTIX OAuth/SSO client identifier."""
-    return os.environ.get("KRUTIX_CLIENT_ID", "bhaiai-web").strip() or "bhaiai-web"
+    return _get_config_value("KRUTIX_CLIENT_ID", "bhaiai-web") or "bhaiai-web"
 
 
 def get_access_token() -> str | None:
