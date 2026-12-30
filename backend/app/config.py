@@ -84,6 +84,41 @@ def get_static_dist_dir() -> Path | None:
     return None
 
 
+def load_local_env() -> None:
+    """Populate environment variables from local .env files when not running pytest."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    for env_path in (PROJECT_ROOT / "backend" / ".env", PROJECT_ROOT / ".env"):
+        if not env_path.is_file():
+            continue
+        try:
+            lines = env_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for raw_line in lines:
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+
+
+def get_krutix_base_url() -> str:
+    """Return the KRUTIX Tech auth portal base URL."""
+    raw = os.environ.get("KRUTIX_BASE_URL", "https://krutix-tech.vercel.app").strip().rstrip("/")
+    if raw.startswith(("https://", "http://")):
+        return raw
+    return "https://krutix-tech.vercel.app"
+
+
+def get_krutix_client_id() -> str:
+    """Return the registered KRUTIX OAuth/SSO client identifier."""
+    return os.environ.get("KRUTIX_CLIENT_ID", "bhaiai-web").strip() or "bhaiai-web"
+
+
 def get_access_token() -> str | None:
     """Optional API passcode required via X-BhaiAI-Token header when deployed publicly."""
     val = os.environ.get("BHAIAI_ACCESS_TOKEN", "").strip()

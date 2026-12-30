@@ -132,6 +132,7 @@ _ENV_SECRET_MAP: dict[str, tuple[str, ...]] = {
     "groq": ("GROQ_API_KEY",),
     "openrouter": ("OPENROUTER_API_KEY",),
     "pollinations": ("POLLINATIONS_API_KEY",),
+    "krutix": ("KRUTIX_CLIENT_SECRET", "KRUTIX_SSO_CLIENT_SECRET"),
 }
 
 

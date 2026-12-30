@@ -314,6 +314,26 @@ export interface Conversation {
   activeRootIndex: number;
 }
 
+export interface KrutixUserItem {
+  id: string;
+  name: string;
+  email: string;
+  email_verified: boolean;
+  provider: string;
+  joined_at: string;
+  last_login_at: string;
+}
+
+export interface KrutixAuthStatusResponse {
+  authenticated: boolean;
+  user: KrutixUserItem | null;
+  sso_configured: boolean;
+  krutix_base_url: string;
+  client_id: string;
+  authorize_endpoint: string;
+  register_portal_url: string;
+}
+
 export type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
 };

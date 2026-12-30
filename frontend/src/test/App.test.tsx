@@ -8,8 +8,9 @@ import {
   useSettingsStore,
 } from '@/state/useSettingsStore';
 import { getActiveMessagePath, detectImageGenerationIntent, useAppStore } from '@/state/useAppStore';
+import { GUEST_LOGIN_PROMPT_DELAY_MS, useAuthStore } from '@/state/useAuthStore';
 import { useProjectStore } from '@/state/useProjectStore';
-import type { ProvidersStatusResponse, UsageStatsResponse } from '@/types/bhaiai';
+import type { KrutixAuthStatusResponse, ProvidersStatusResponse, UsageStatsResponse } from '@/types/bhaiai';
 
 const READY_GEMINI_STATUS: ProvidersStatusResponse = {
   has_ready_provider: true,
@@ -104,8 +105,18 @@ function makeSseStream(chunks: Array<{ event: string; data: unknown }>) {
 describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
     window.history.replaceState(null, '', '/');
     let serverSettings = structuredClone(DEFAULT_SETTINGS);
+    let serverAuthStatus: KrutixAuthStatusResponse = {
+      authenticated: false,
+      user: null,
+      sso_configured: true,
+      krutix_base_url: 'https://krutix-tech.vercel.app',
+      client_id: 'bhaiai-web',
+      authorize_endpoint: 'https://krutix-tech.vercel.app/sso/authorize',
+      register_portal_url: 'https://krutix-tech.vercel.app/register',
+    };
     let serverConversations: Array<{ id: string; updatedAt: string; [k: string]: unknown }> = [];
     const serverProjects: Array<{
       id: string;
@@ -129,6 +140,43 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.endsWith('/api/auth/session')) {
+          return new Response(JSON.stringify(serverAuthStatus), { status: 200 });
+        }
+        if (url.includes('/api/auth/krutix/url')) {
+          const parsed = new URL(url, 'http://127.0.0.1');
+          const intent = parsed.searchParams.get('intent') || 'login';
+          const redirectUri = parsed.searchParams.get('redirect_uri') || '';
+          const state = parsed.searchParams.get('state') || '';
+          return new Response(
+            JSON.stringify({
+              authorize_url: `https://krutix-tech.vercel.app/sso/authorize?client_id=bhaiai-web&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}&intent=${intent}`,
+              intent,
+              state,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/auth/krutix/callback') && init?.method === 'POST') {
+          serverAuthStatus = {
+            ...serverAuthStatus,
+            authenticated: true,
+            user: {
+              id: 'usr_krutix_123',
+              name: 'Krushna KRUTIX',
+              email: 'krushna@krutix-tech.example',
+              email_verified: true,
+              provider: 'google',
+              joined_at: '2026-12-30T00:00:00.000Z',
+              last_login_at: '2026-12-30T06:00:00.000Z',
+            },
+          };
+          return new Response(JSON.stringify(serverAuthStatus), { status: 200 });
+        }
+        if (url.endsWith('/api/auth/logout') && init?.method === 'POST') {
+          serverAuthStatus = { ...serverAuthStatus, authenticated: false, user: null };
+          return new Response(JSON.stringify(serverAuthStatus), { status: 200 });
+        }
         if (url.includes('/api/projects/') && url.endsWith('/folders') && init?.method === 'POST') {
           const pid = url.split('/api/projects/')[1].replace('/folders', '');
           const body = JSON.parse(String(init.body ?? '{}')) as { path: string };
@@ -519,6 +567,26 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
         applyingChanges: false,
         lastApplyResult: null,
       });
+      useAuthStore.setState({
+        status: {
+          authenticated: false,
+          user: null,
+          sso_configured: true,
+          krutix_base_url: 'https://krutix-tech.vercel.app',
+          client_id: 'bhaiai-web',
+          authorize_endpoint: 'https://krutix-tech.vercel.app/sso/authorize',
+          register_portal_url: 'https://krutix-tech.vercel.app/register',
+        },
+        loading: false,
+        authHydrated: false,
+        redirectingIntent: null,
+        callbackProcessing: false,
+        authModalOpen: false,
+        authModalIntent: 'login',
+        guestPromptShown: false,
+        authError: null,
+        authNotice: null,
+      });
     });
   });
 
@@ -871,5 +939,136 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     expect(streamCall).toBeDefined();
     const sentBody = JSON.parse(String(streamCall?.[1]?.body ?? '{}')) as { web_search?: boolean };
     expect(sentBody.web_search).toBe(true);
+  });
+
+  it('supports guest access with Sidebar KRUTIX-only Sign In / Register and completes SSO callback session', async () => {
+    const assignSpy = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      value: {
+        ...originalLocation,
+        origin: 'http://127.0.0.1:5173',
+        pathname: '/',
+        search: '',
+        assign: assignSpy,
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    const user = userEvent.setup();
+    const view = render(<App />);
+
+    // Guest mode shows chat welcome screen plus Sign in / Register buttons in Sidebar (hides user profile)
+    expect(screen.getByText('What can I help you build today?')).toBeInTheDocument();
+    expect(screen.queryByText('Krushna Kale')).not.toBeInTheDocument();
+    expect(screen.queryByText('Software Engineer')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Register' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'KRUTIX Tech Account Authentication' });
+    expect(within(dialog).getByText(/Create your/i)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /Create KRUTIX Tech Account & Sign In/i }));
+
+    expect(assignSpy).toHaveBeenCalledTimes(1);
+    const redirectedUrl = new URL(String(assignSpy.mock.calls[0][0]));
+    expect(redirectedUrl.origin).toBe('https://krutix-tech.vercel.app');
+    expect(redirectedUrl.pathname).toBe('/sso/authorize');
+    expect(redirectedUrl.searchParams.get('client_id')).toBe('bhaiai-web');
+    expect(redirectedUrl.searchParams.get('intent')).toBe('register');
+    const generatedState = redirectedUrl.searchParams.get('state')!;
+    expect(generatedState.length).toBeGreaterThan(8);
+
+    // Simulate KRUTIX redirecting browser back to /auth/krutix/callback?code=...&state=...
+    view.unmount();
+    window.location.pathname = '/auth/krutix/callback';
+    window.location.search = `?code=krutix_code_999&state=${encodeURIComponent(generatedState)}`;
+
+    render(<App />);
+    expect(await screen.findByText(/Signed in with KRUTIX Tech \(krushna@krutix-tech\.example\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Krushna KRUTIX')).toBeInTheDocument();
+    expect(screen.getByText('krushna@krutix-tech.example')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Register' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Sign out of KRUTIX account' }));
+    expect(await screen.findByText(/Signed out of KRUTIX Tech account/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Register' })).toBeInTheDocument();
+    expect(screen.queryByText('Krushna KRUTIX')).not.toBeInTheDocument();
+
+    Object.defineProperty(window, 'location', {
+      value: originalLocation,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  it('auto-opens KRUTIX Sign In popup after 2.5 minutes for guest users, and skips when logged in', async () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<App />);
+
+      // Flush initial /api/auth/session check (not logged in)
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(
+        screen.queryByRole('dialog', { name: 'KRUTIX Tech Account Authentication' }),
+      ).not.toBeInTheDocument();
+
+      // Advance past 2.5 minute guest threshold -> login popup appears
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(GUEST_LOGIN_PROMPT_DELAY_MS + 100);
+      });
+      expect(
+        screen.getByRole('dialog', { name: 'KRUTIX Tech Account Authentication' }),
+      ).toBeInTheDocument();
+
+      // Verify logged-in user does NOT see the popup after 2.5 minutes
+      view.unmount();
+      const baseFetch = vi.mocked(window.fetch).getMockImplementation()!;
+      vi.mocked(window.fetch).mockImplementation(async (input, init) => {
+        if (String(input).endsWith('/api/auth/session')) {
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              user: {
+                id: 'usr_1',
+                name: 'Krushna KRUTIX',
+                email: 'krushna@krutix-tech.example',
+                email_verified: true,
+                provider: 'google',
+                joined_at: '',
+                last_login_at: '',
+              },
+              sso_configured: true,
+              krutix_base_url: 'https://krutix-tech.vercel.app',
+              client_id: 'bhaiai-web',
+              authorize_endpoint: 'https://krutix-tech.vercel.app/sso/authorize',
+              register_portal_url: 'https://krutix-tech.vercel.app/register',
+            }),
+            { status: 200 },
+          );
+        }
+        return baseFetch(input, init);
+      });
+
+      act(() => {
+        useAuthStore.setState({
+          authHydrated: false,
+          guestPromptShown: false,
+          authModalOpen: false,
+        });
+      });
+
+      render(<App />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(GUEST_LOGIN_PROMPT_DELAY_MS + 100);
+      });
+      expect(
+        screen.queryByRole('dialog', { name: 'KRUTIX Tech Account Authentication' }),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

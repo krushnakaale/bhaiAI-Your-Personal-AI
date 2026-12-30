@@ -3,19 +3,24 @@ import {
   Archive,
   Check,
   FolderCode,
+  LogIn,
+  LogOut,
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
   Pin,
   PinOff,
   Search,
+  Settings,
+  ShieldCheck,
   SquarePen,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import type { ActiveDrawer } from '@/state/useAppStore';
-import type { Conversation, SettingsSectionId } from '@/types/bhaiai';
+import type { Conversation, KrutixUserItem, SettingsSectionId } from '@/types/bhaiai';
 
 interface SidebarProps {
   conversations: Conversation[];
@@ -24,6 +29,7 @@ interface SidebarProps {
   mobileSidebarOpen: boolean;
   displayName: string;
   preferredRole: string;
+  authUser?: KrutixUserItem | null;
   onCollapseDesktop: () => void;
   onCloseMobile: () => void;
   onNewChat: () => void;
@@ -33,6 +39,8 @@ interface SidebarProps {
   onToggleArchive: (id: string) => void;
   onDeleteConversation: (id: string) => void;
   onOpenDrawer: (drawer: ActiveDrawer, section?: SettingsSectionId) => void;
+  onOpenAuthModal?: (intent: 'login' | 'register') => void;
+  onLogout?: () => void;
   onToggleWorkspace?: () => void;
   workspaceOpen?: boolean;
 }
@@ -237,6 +245,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileSidebarOpen,
   displayName,
   preferredRole,
+  authUser = null,
   onCollapseDesktop,
   onCloseMobile,
   onNewChat,
@@ -246,6 +255,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleArchive,
   onDeleteConversation,
   onOpenDrawer,
+  onOpenAuthModal,
+  onLogout,
   onToggleWorkspace,
   workspaceOpen = false,
 }) => {
@@ -267,14 +278,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [visibleConversations],
   );
 
+  const effectiveName = authUser?.name || displayName;
+
   const initials = useMemo(() => {
-    const parts = displayName.trim().split(/\s+/).filter(Boolean);
+    const parts = effectiveName.trim().split(/\s+/).filter(Boolean);
     if (parts.length === 0) return 'KK';
     return parts
       .slice(0, 2)
       .map((p) => p[0]?.toUpperCase() ?? '')
       .join('');
-  }, [displayName]);
+  }, [effectiveName]);
 
   const navContent = (
     <div
@@ -440,39 +453,117 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* Bottom Profile (opens Profile & Settings) */}
+      {/* Bottom Account Auth (KRUTIX Tech) */}
       <div
-        className="border-t p-2.5"
+        className="border-t p-2.5 space-y-2"
         style={{ borderColor: 'var(--dia-border-subtle)' }}
       >
-        <button
-          type="button"
-          onClick={() => onOpenDrawer('settings', 'personalization')}
-          aria-label="Open Profile and Settings"
-          title="Profile & Settings"
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[var(--dia-radius-control)] px-2 py-2 text-left transition hover:bg-white/8"
-        >
-          <div
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-            style={{ background: 'var(--dia-gradient-cta)' }}
-          >
-            {initials}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div
-              className="truncate text-xs font-medium"
-              style={{ color: 'var(--dia-text-primary)' }}
+        {authUser ? (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onOpenDrawer('settings', 'personalization')}
+              aria-label="Open Profile and Settings"
+              title="Profile & Settings"
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[var(--dia-radius-control)] px-2 py-2 text-left transition hover:bg-white/8"
             >
-              {displayName || 'Krushna Kale'}
-            </div>
-            <div
-              className="truncate text-[10px]"
-              style={{ color: 'var(--dia-text-dim)' }}
-            >
-              {preferredRole || 'Personal Workspace'}
-            </div>
+              <div
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+                style={{ background: 'var(--dia-gradient-cta)' }}
+              >
+                {initials}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1">
+                  <span
+                    className="truncate text-xs font-medium"
+                    style={{ color: 'var(--dia-text-primary)' }}
+                  >
+                    {effectiveName}
+                  </span>
+                  <ShieldCheck
+                    size={12}
+                    className="shrink-0"
+                    style={{ color: 'var(--dia-accent)' }}
+                    aria-label="KRUTIX verified account"
+                  />
+                </div>
+                <div
+                  className="truncate text-[10px]"
+                  style={{ color: 'var(--dia-text-dim)' }}
+                >
+                  {authUser.email || preferredRole}
+                </div>
+              </div>
+            </button>
+
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Sign out of KRUTIX Tech account"
+                aria-label="Sign out of KRUTIX account"
+                className="cursor-pointer rounded-[var(--dia-radius-control)] p-2 transition hover:bg-white/10"
+                style={{ color: 'var(--dia-text-muted)' }}
+              >
+                <LogOut size={15} />
+              </button>
+            )}
           </div>
-        </button>
+        ) : (
+          <div className="space-y-1.5">
+            {onOpenAuthModal && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onOpenAuthModal('login')}
+                  className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[var(--dia-radius-control)] border px-2 py-1.5 text-[11px] font-medium transition hover:bg-white/10"
+                  style={{
+                    borderColor: 'var(--dia-accent-border)',
+                    background: 'var(--dia-accent-soft)',
+                    color: 'var(--dia-accent-text)',
+                  }}
+                >
+                  <LogIn size={12} />
+                  <span>Sign in</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuthModal('register')}
+                  className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[var(--dia-radius-control)] border px-2 py-1.5 text-[11px] font-medium transition hover:bg-white/10"
+                  style={{
+                    borderColor: 'var(--dia-border)',
+                    background: 'var(--dia-bg-surface)',
+                    color: 'var(--dia-text-primary)',
+                  }}
+                >
+                  <UserPlus size={12} />
+                  <span>Register</span>
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onOpenDrawer('settings', 'personalization')}
+              aria-label="Open Profile and Settings"
+              title="Settings"
+              className="flex w-full cursor-pointer items-center justify-between rounded-[var(--dia-radius-control)] px-2.5 py-1.5 text-[11px] transition hover:bg-white/8"
+              style={{ color: 'var(--dia-text-muted)' }}
+            >
+              <span className="flex items-center gap-2">
+                <Settings size={13} />
+                <span>Settings</span>
+              </span>
+              <span
+                className="text-[10px]"
+                style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
+              >
+                Guest
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

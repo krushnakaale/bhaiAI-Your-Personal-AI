@@ -1,7 +1,7 @@
 # bhaiAI — Functional Status (Single Source of Truth)
 
-**Last Updated:** 2026-12-29  
-**Current Active Milestone:** **Live Web Search Grounding + Persistent Chat URLs + Authorized Project Workspace + Personal Memory + Voice TTS + Multi-Provider Cloud AI**  
+**Last Updated:** 2026-12-30  
+**Current Active Milestone:** **KRUTIX Tech Exclusive SSO Login/Register + Live Web Search Grounding + Persistent Chat URLs + Authorized Project Workspace + Personal Memory + Voice TTS + Multi-Provider Cloud AI**  
 **Architecture Constraint:** Cloud-based AI only (Ollama & local model downloads removed).
 
 ---
@@ -19,6 +19,7 @@
 | **Personal Memory System** | Persistent Memory & Retrieval | **Implemented & Tested** | SQLite `memories` table with sensitive-credential blocking, pinned + keyword-ranked context retrieval injected across Gemini/Groq/OpenRouter system prompts, `/remember <fact>` chat command, 1-click Save-to-Memory message actions, and Settings **Personal Memory** CRUD/export UI. |
 | **Voice Assistant (STT + TTS)** | Multilingual Speech I/O | **Implemented & Tested** | English (`en-IN`/`en-US`), Hindi (`hi-IN`), and Marathi (`mr-IN`) voice dictation/search plus interruptible Markdown-cleaned Text-to-Speech **Listen / Stop** read-aloud on assistant messages. |
 | **Developer Project Workspace** | Sandboxed Code & Diff Assistant | **Implemented & Tested** | Collapsible workspace drawer (`Developer Workspace`), authorized local project registration + starter templates (`empty`, `python-fastapi`, `web-app`), traversal/secret-blocked file explorer, pinned file AI prompt context injection, chat code-proposal extractor (`Apply N file(s)`), unified diff preview modal with automatic `.bhaiai-backups` snapshots, and `.zip` archive download. |
+| **KRUTIX Tech Account SSO** | Exclusive Account Auth | **Implemented & Tested** | Guest chat access + Sidebar **Sign in / Register** modal exclusively via **KRUTIX Tech** (`GET /sso/authorize` + server-to-server `POST /api/v1/sso/exchange`), encrypted `KRUTIX_CLIENT_SECRET` support (`backend/.env` or DPAPI vault), hashed SQLite `user_sessions` with `HttpOnly` cookie, and `/auth/krutix/callback` SPA handling. |
 
 ---
 

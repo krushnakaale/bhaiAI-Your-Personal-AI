@@ -1,14 +1,18 @@
 import { useEffect, useMemo } from 'react';
+import { Loader2 } from 'lucide-react';
+import { BrandLogo } from '@/components/common/BrandLogo';
 import { MessageList } from '@/components/chat/MessageList';
 import { WelcomeScreen } from '@/components/chat/WelcomeScreen';
 import { ChatComposer } from '@/components/composer/ChatComposer';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopNav } from '@/components/layout/TopNav';
 import { FeatureDrawers } from '@/components/modals/FeatureDrawers';
+import { KrutixAuthModal } from '@/components/modals/KrutixAuthModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
 import { ProjectWorkspacePanel } from '@/components/workspace/ProjectWorkspacePanel';
 import type { ProviderId } from '@/types/bhaiai';
 import { getActiveMessagePath, useAppStore } from '@/state/useAppStore';
+import { GUEST_LOGIN_PROMPT_DELAY_MS, useAuthStore } from '@/state/useAuthStore';
 import { useProjectStore } from '@/state/useProjectStore';
 import { applyDiaThemeToDocument, useSettingsStore } from '@/state/useSettingsStore';
 
@@ -74,6 +78,28 @@ export default function App() {
   } = useAppStore();
 
   const {
+    status: authStatus,
+    authHydrated,
+    redirectingIntent,
+    callbackProcessing,
+    authModalOpen,
+    authModalIntent,
+    guestPromptShown,
+    authError,
+    authNotice,
+    openAuthModal,
+    closeAuthModal,
+    triggerGuestAuthPrompt,
+    clearAuthMessages,
+    hydrateAuth,
+    beginKrutixAuth,
+    completeKrutixCallback,
+    saveKrutixSecret,
+    removeKrutixSecret,
+    logout,
+  } = useAuthStore();
+
+  const {
     projects,
     activeProjectId,
     workspaceOpen,
@@ -93,7 +119,43 @@ export default function App() {
     void hydrate();
     void hydrateConversations();
     void hydrateProjects();
-  }, [hydrate, hydrateConversations, hydrateProjects]);
+    if (
+      typeof window !== 'undefined' &&
+      window.location.pathname === '/auth/krutix/callback'
+    ) {
+      const sp = new URLSearchParams(window.location.search);
+      void completeKrutixCallback(sp);
+    } else {
+      void hydrateAuth();
+    }
+  }, [completeKrutixCallback, hydrate, hydrateAuth, hydrateConversations, hydrateProjects]);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      window.location.pathname === '/auth/krutix/callback' ||
+      !authHydrated ||
+      authStatus.authenticated ||
+      authStatus.user !== null ||
+      callbackProcessing ||
+      authModalOpen ||
+      guestPromptShown
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      triggerGuestAuthPrompt();
+    }, GUEST_LOGIN_PROMPT_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    authHydrated,
+    authModalOpen,
+    authStatus.authenticated,
+    authStatus.user,
+    callbackProcessing,
+    guestPromptShown,
+    triggerGuestAuthPrompt,
+  ]);
 
   useEffect(() => {
     window.addEventListener('popstate', syncWithUrl);
@@ -258,6 +320,7 @@ export default function App() {
         mobileSidebarOpen={mobileSidebarOpen}
         displayName={settings.personalization.display_name}
         preferredRole={settings.personalization.preferred_role}
+        authUser={authStatus.user}
         onCollapseDesktop={() => setSidebarOpen(false)}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         onNewChat={() =>
@@ -271,6 +334,11 @@ export default function App() {
         onToggleArchive={toggleArchiveConversation}
         onDeleteConversation={deleteConversation}
         onOpenDrawer={(drawer, section) => openDrawer(drawer, section)}
+        onOpenAuthModal={(intent) => {
+          setMobileSidebarOpen(false);
+          openAuthModal(intent);
+        }}
+        onLogout={() => void logout()}
         onToggleWorkspace={() => {
           setMobileSidebarOpen(false);
           toggleWorkspace();
@@ -306,6 +374,22 @@ export default function App() {
           activeProjectName={activeProject?.name ?? null}
           onToggleWorkspace={toggleWorkspace}
         />
+
+        {authNotice && !authModalOpen && (
+          <div
+            role="status"
+            className="mx-auto mt-2 flex w-full max-w-[48rem] items-center justify-between gap-2 rounded-[var(--dia-radius-card)] border border-emerald-400/25 bg-emerald-400/10 px-3.5 py-2 text-xs text-emerald-200"
+          >
+            <span>{authNotice}</span>
+            <button
+              type="button"
+              onClick={clearAuthMessages}
+              className="cursor-pointer underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {chatError && (
           <div
@@ -427,6 +511,38 @@ export default function App() {
           onSelectConversation={selectConversation}
           onUnarchiveConversation={toggleArchiveConversation}
         />
+      )}
+
+      {authModalOpen && (
+        <KrutixAuthModal
+          initialIntent={authModalIntent}
+          status={authStatus}
+          redirectingIntent={redirectingIntent}
+          authError={authError}
+          authNotice={authNotice}
+          onClose={closeAuthModal}
+          onBeginAuth={beginKrutixAuth}
+          onSaveSecret={saveKrutixSecret}
+          onRemoveSecret={removeKrutixSecret}
+        />
+      )}
+
+      {callbackProcessing && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Signing in with KRUTIX Tech"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-md"
+          style={{ background: 'var(--dia-backdrop-dim)' }}
+        >
+          <div className="dia-glass-modal flex flex-col items-center gap-3 rounded-[var(--dia-radius-modal)] px-6 py-5 text-center">
+            <BrandLogo size={34} />
+            <Loader2 size={20} className="animate-spin" style={{ color: 'var(--dia-accent)' }} />
+            <p className="text-xs font-medium" style={{ color: 'var(--dia-text-primary)' }}>
+              Completing KRUTIX Tech authentication…
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -16,6 +16,14 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from app.config import APP_NAME, APP_VERSION, DEVELOPER, TAGLINE
+from app.schemas.auth import (
+    AuthIntent,
+    KrutixAuthStatusResponse,
+    KrutixAuthorizeUrlResponse,
+    KrutixCallbackRequest,
+    KrutixSecretRequest,
+    KrutixSecretResponse,
+)
 from app.schemas.chat import (
     AttachmentItem,
     ChatStreamRequest,
@@ -55,6 +63,12 @@ from app.services.images import (
     generate_image_asset,
     invalidate_image_quota_cache,
     probe_pollinations_key,
+)
+from app.services.krutix_auth import (
+    SESSION_COOKIE_NAME,
+    KrutixAuthError,
+    KrutixAuthRepository,
+    build_authorize_url,
 )
 from app.services.memory_repo import MemoryRepository
 from app.services.projects_repo import ProjectWorkspaceError, ProjectsRepository
@@ -101,6 +115,10 @@ def _projects(request: Request) -> ProjectsRepository:
     return request.app.state.projects_repo
 
 
+def _krutix_auth(request: Request) -> KrutixAuthRepository:
+    return request.app.state.krutix_auth
+
+
 def _sse_line(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
@@ -124,6 +142,97 @@ def health(request: Request) -> dict[str, Any]:
         },
         "data_dir": str(request.app.state.data_dir),
     }
+
+
+@router.get("/auth/session", response_model=KrutixAuthStatusResponse)
+def get_auth_session(request: Request) -> KrutixAuthStatusResponse:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = _krutix_auth(request).get_user_for_session(token)
+    return _krutix_auth(request).build_status(user=user, credentials=_creds(request))
+
+
+@router.get("/auth/krutix/url", response_model=KrutixAuthorizeUrlResponse)
+def get_krutix_authorize_url(
+    request: Request,
+    redirect_uri: str = Query(min_length=10, max_length=500),
+    state: str = Query(min_length=8, max_length=500),
+    intent: AuthIntent = Query(default="login"),
+) -> KrutixAuthorizeUrlResponse:
+    status = _krutix_auth(request).build_status(user=None, credentials=_creds(request))
+    if not status.sso_configured:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "KRUTIX_CLIENT_SECRET is not configured in bhaiAI yet. "
+                "Add KRUTIX_CLIENT_SECRET in backend/.env or save it inside the KRUTIX Sign In dialog."
+            ),
+        )
+    try:
+        url = build_authorize_url(redirect_uri=redirect_uri, state=state, intent=intent)
+    except KrutixAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return KrutixAuthorizeUrlResponse(authorize_url=url, intent=intent, state=state)
+
+
+@router.post("/auth/krutix/callback", response_model=KrutixAuthStatusResponse)
+async def exchange_krutix_callback(
+    request: Request,
+    response: Response,
+    payload: KrutixCallbackRequest,
+) -> KrutixAuthStatusResponse:
+    auth_repo = _krutix_auth(request)
+    try:
+        session_token, user = await auth_repo.exchange_code(
+            code=payload.code,
+            redirect_uri=payload.redirect_uri,
+            credentials=_creds(request),
+            http_client=request.app.state.http_client,
+        )
+    except KrutixAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=session_token,
+        max_age=14 * 86400,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        path="/",
+    )
+    return auth_repo.build_status(user=user, credentials=_creds(request))
+
+
+@router.post("/auth/logout", response_model=KrutixAuthStatusResponse)
+def logout_krutix_session(request: Request, response: Response) -> KrutixAuthStatusResponse:
+    auth_repo = _krutix_auth(request)
+    auth_repo.revoke_session(request.cookies.get(SESSION_COOKIE_NAME))
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return auth_repo.build_status(user=None, credentials=_creds(request))
+
+
+@router.post("/auth/krutix/secret", response_model=KrutixSecretResponse)
+def save_krutix_secret(
+    request: Request,
+    payload: KrutixSecretRequest,
+) -> KrutixSecretResponse:
+    clean = payload.client_secret.strip()
+    if len(clean) < 16:
+        raise HTTPException(status_code=400, detail="KRUTIX SSO client secret must be at least 16 characters.")
+    _creds(request).set_secret("krutix", clean)
+    return KrutixSecretResponse(
+        ok=True,
+        saved=True,
+        sso_configured=True,
+        message="KRUTIX SSO client secret encrypted and saved locally.",
+    )
+
+
+@router.delete("/auth/krutix/secret")
+def delete_krutix_secret(request: Request) -> dict[str, Any]:
+    removed = _creds(request).delete_secret("krutix")
+    configured = _creds(request).has_secret("krutix")
+    return {"removed": removed, "sso_configured": configured}
 
 
 @router.get("/settings", response_model=BhaiAISettings)

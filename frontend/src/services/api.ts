@@ -8,6 +8,7 @@ import type {
   ImageGenerateResponse,
   ImageQuality,
   ImageStylePreset,
+  KrutixAuthStatusResponse,
   MemoriesListResponse,
   MemoryCategory,
   MemoryItem,
@@ -50,6 +51,7 @@ function authHeaders(): Record<string, string> {
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
+    credentials: BACKEND_ORIGIN ? 'include' : 'same-origin',
     headers: {
       'Content-Type': 'application/json',
       ...authHeaders(),
@@ -102,6 +104,38 @@ export interface StreamChatCallbacks {
 
 export const api = {
   health: () => requestJson<HealthResponse>('/health', { cache: 'no-store' }),
+  getAuthSession: () =>
+    requestJson<KrutixAuthStatusResponse>('/auth/session', { cache: 'no-store' }),
+  getKrutixAuthorizeUrl: (
+    intent: 'login' | 'register',
+    redirectUri: string,
+    state: string,
+  ) =>
+    requestJson<{ authorize_url: string; intent: 'login' | 'register'; state: string }>(
+      `/auth/krutix/url?intent=${encodeURIComponent(intent)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`,
+      { cache: 'no-store' },
+    ),
+  exchangeKrutixCallback: (code: string, redirectUri: string) =>
+    requestJson<KrutixAuthStatusResponse>('/auth/krutix/callback', {
+      method: 'POST',
+      body: JSON.stringify({ code, redirect_uri: redirectUri }),
+    }),
+  logoutAuthSession: () =>
+    requestJson<KrutixAuthStatusResponse>('/auth/logout', { method: 'POST' }),
+  saveKrutixSecret: (clientSecret: string) =>
+    requestJson<{
+      ok: boolean;
+      saved: boolean;
+      sso_configured: boolean;
+      message: string;
+    }>('/auth/krutix/secret', {
+      method: 'POST',
+      body: JSON.stringify({ client_secret: clientSecret }),
+    }),
+  deleteKrutixSecret: () =>
+    requestJson<{ removed: boolean; sso_configured: boolean }>('/auth/krutix/secret', {
+      method: 'DELETE',
+    }),
   getSettings: () => requestJson<BhaiAISettings>('/settings', { cache: 'no-store' }),
   patchSettings: (patch: DeepPartial<BhaiAISettings>) =>
     requestJson<BhaiAISettings>('/settings', {

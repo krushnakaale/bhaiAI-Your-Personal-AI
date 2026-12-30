@@ -90,6 +90,31 @@ class ProjectRecord(Base):
     updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class KrutixUserRecord(Base):
+    """Persisted KRUTIX Tech authenticated user profile stored in SQLite."""
+
+    __tablename__ = "krutix_users"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    email: Mapped[str] = mapped_column(String(254), nullable=False, index=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), default="krutix", nullable=False)
+    joined_at: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    last_login_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class UserSessionRecord(Base):
+    """Hashed HTTP session tokens bound exclusively to verified KRUTIX Tech users."""
+
+    __tablename__ = "user_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    expires_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 def create_db_session_factory(db_path: Path | None = None) -> sessionmaker[Session]:
     """Create a SQLAlchemy engine and ensure schema tables exist."""
     target = db_path or get_db_path()

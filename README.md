@@ -66,6 +66,7 @@
 ## Security & Privacy
 
 - **Cross-Platform Encrypted Credential Vault:** API keys are stored encrypted via **Windows DPAPI** (`credentials.dpapi.json`) locally on Windows, or an HMAC-authenticated encrypted vault (`credentials.local.json`) on Linux/cloud hosts — plus optional read-only environment variable fallbacks.
+- **KRUTIX Tech Exclusive SSO Login & Register:** Guest access is available immediately (automatically prompting sign-in after 2.5 minutes if logged out), with Sidebar **Sign in** and **Register** actions powered exclusively by **KRUTIX Tech** (`https://krutix-tech.vercel.app`) via one-time SSO code handoff (`GET /sso/authorize` + `POST /api/v1/sso/exchange`) and hashed `HttpOnly` SQLite sessions. New users create their KRUTIX Tech account first and return signed into bhaiAI automatically.
 - **Zero Frontend Exposure:** Credentials never enter frontend state, `localStorage`, or logs, and secret substrings (`AIza...`, `gsk_...`, `sk-or-v1-...`, `pk_...`) are redacted from error traces.
 - **Optional Public Access Gate:** Set `BHAIAI_ACCESS_TOKEN` on hosted instances to require an `X-BhaiAI-Token` header on API requests.
 
@@ -139,7 +140,7 @@ bhaiAI/
 Double-click **`Start-bhaiAI.bat`** in the project root (or run `.\Start-bhaiAI.bat`). It automatically:
 1. Creates `backend\.venv` and installs `backend\requirements.txt` if needed.
 2. Installs `frontend\node_modules` if needed.
-3. Starts the FastAPI backend (`127.0.0.1:8000`) and Vite frontend (`127.0.0.1:5173`).
+3. Starts the FastAPI backend (`127.0.0.1:8000`) and Vite frontend (`127.0.0.1:5173`) silently in the background (no extra terminal windows; run **`Stop-bhaiAI.bat`** or `Start-bhaiAI.bat --stop` to shut them down).
 4. Opens **`http://127.0.0.1:5173/`** directly in your default browser.
 
 ### Option 2: Manual Startup
@@ -199,6 +200,8 @@ bhaiAI supports split cloud hosting (**Vercel** for the React frontend + **Rende
 | `GET /api/projects/{id}/tree` · `GET .../file` | Browse authorized workspace tree or read source files |
 | `POST /api/projects/{id}/preview` · `POST .../apply` | Preview unified diffs and apply approved edits with automatic backups |
 | `GET /api/projects/{id}/archive` | Download project workspace source files as `.zip` |
+| `GET /api/auth/session` · `GET /api/auth/krutix/url` | Inspect active KRUTIX Tech user session or build SSO authorize URL |
+| `POST /api/auth/krutix/callback` · `POST /api/auth/logout` | Exchange one-time KRUTIX SSO code for an `HttpOnly` session or sign out |
 
 ---
 

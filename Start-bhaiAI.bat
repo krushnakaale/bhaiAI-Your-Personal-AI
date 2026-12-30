@@ -108,20 +108,26 @@ if /I "%~1"=="--check" (
     exit /b 0
 )
 
-REM --- 5. Start Backend & Frontend Servers ---
+if /I "%~1"=="--stop" (
+    echo Stopping bhaiAI background servers...
+    powershell -NoProfile -Command "$stopped = @(); $ports = Get-NetTCPConnection -LocalPort 8000,5173 -State Listen -ErrorAction SilentlyContinue; if ($ports) { foreach ($procId in ($ports.OwningProcess | Sort-Object -Unique)) { $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue; $cim = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $procId) -ErrorAction SilentlyContinue; $parentId = if ($cim) { $cim.ParentProcessId } else { $null }; $parent = if ($parentId) { Get-Process -Id $parentId -ErrorAction SilentlyContinue } else { $null }; $isBhaiAi = ($proc -and $proc.Path -like '*bhaiAI*') -or ($cim -and $cim.CommandLine -match 'bhaiAI|app\.main:create_app|vite\.js'); if ($isBhaiAi) { $targetPid = if ($parent -and $parent.ProcessName -eq $proc.ProcessName) { $parent.Id } else { $procId }; & taskkill /PID $targetPid /T /F 2>$null | Out-Null; $stopped += ('PID ' + $targetPid + ' (' + $proc.ProcessName + ')') } } }; Start-Sleep -Milliseconds 900; if ($stopped.Count -gt 0) { $stopped | Sort-Object -Unique | ForEach-Object { Write-Output ('Stopped ' + $_) } } else { Write-Output 'No bhaiAI servers listening on ports 8000 or 5173.' }"
+    exit /b 0
+)
+
+REM --- 5. Start Backend & Frontend Servers Silently (No External Windows) ---
 echo.
-echo [4/4] Starting bhaiAI servers...
+echo [4/4] Starting bhaiAI servers silently in background...
 
 powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8000/api/health' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
 if errorlevel 1 (
-    start "bhaiAI Backend (127.0.0.1:8000)" /D "%ROOT_DIR%\backend" "%VENV_PY%" -m uvicorn app.main:create_app --factory --reload --reload-dir app --host 127.0.0.1 --port 8000
+    powershell -NoProfile -WindowStyle Hidden -Command "$logDir = Join-Path '%ROOT_DIR%' '.data\logs'; New-Item -ItemType Directory -Force -Path $logDir | Out-Null; Start-Process -FilePath '%VENV_PY%' -ArgumentList '-m','uvicorn','app.main:create_app','--factory','--reload','--reload-dir','app','--host','127.0.0.1','--port','8000' -WorkingDirectory (Join-Path '%ROOT_DIR%' 'backend') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logDir 'backend.out.log') -RedirectStandardError (Join-Path $logDir 'backend.err.log')"
 ) else (
     echo [OK] Backend already running on http://127.0.0.1:8000
 )
 
 powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:5173/' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
 if errorlevel 1 (
-    start "bhaiAI Frontend (127.0.0.1:5173)" /D "%ROOT_DIR%\frontend" cmd /c "npm.cmd run dev -- --host 127.0.0.1 --port 5173"
+    powershell -NoProfile -WindowStyle Hidden -Command "$logDir = Join-Path '%ROOT_DIR%' '.data\logs'; New-Item -ItemType Directory -Force -Path $logDir | Out-Null; $nodeBin = (Get-Command node).Source; Start-Process -FilePath $nodeBin -ArgumentList 'node_modules\vite\bin\vite.js','--host','127.0.0.1','--port','5173' -WorkingDirectory (Join-Path '%ROOT_DIR%' 'frontend') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logDir 'frontend.out.log') -RedirectStandardError (Join-Path $logDir 'frontend.err.log')"
 ) else (
     echo [OK] Frontend already running on http://127.0.0.1:5173/
 )
@@ -130,7 +136,7 @@ echo Waiting for bhaiAI UI to become ready...
 powershell -NoProfile -Command "$ready = $false; for ($i = 0; $i -lt 30; $i++) { try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:5173/' -TimeoutSec 2; if ($r.StatusCode -eq 200) { $ready = $true; break } } catch {}; Start-Sleep -Milliseconds 700 }; if (-not $ready) { exit 1 }" >nul 2>&1
 
 if errorlevel 1 (
-    echo [WARN] Frontend took longer than expected to respond. Opening URL anyway...
+    echo [WARN] Frontend took longer than expected to respond. Check .data\logs\frontend.err.log. Opening URL anyway...
 )
 
 echo Opening http://127.0.0.1:5173/ in your default browser...
@@ -138,11 +144,9 @@ start "" "http://127.0.0.1:5173/"
 
 echo.
 echo ==================================================
-echo   bhaiAI is running!
-echo   Frontend: http://127.0.0.1:5173/
-echo   Backend:  http://127.0.0.1:8000
-echo   Close the "bhaiAI Backend" and "bhaiAI Frontend"
-echo   terminal windows when you want to stop the app.
+echo   bhaiAI is running cleanly in the background!
+echo   UI URL:   http://127.0.0.1:5173/
+echo   Stop App: Run Stop-bhaiAI.bat (or Start-bhaiAI.bat --stop)
 echo ==================================================
-timeout /t 4 >nul
 endlocal
+exit /b 0

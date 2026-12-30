@@ -21,10 +21,12 @@ from app.config import (
     get_data_dir,
     get_db_path,
     get_static_dist_dir,
+    load_local_env,
 )
 from app.db import create_db_session_factory
 from app.security.credentials import CredentialStore
 from app.services.conversations_repo import ConversationsRepository
+from app.services.krutix_auth import KrutixAuthRepository
 from app.services.memory_repo import MemoryRepository
 from app.services.projects_repo import ProjectsRepository
 from app.services.providers import ActiveStreamRegistry
@@ -33,6 +35,8 @@ from app.services.uploads import UploadStore
 
 
 def create_app(data_dir: Path | None = None) -> FastAPI:
+    load_local_env()
+
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI):
         resolved_dir = data_dir or get_data_dir()
@@ -47,6 +51,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         app_instance.state.conversations_repo = ConversationsRepository(session_factory)
         app_instance.state.memory_repo = MemoryRepository(session_factory)
         app_instance.state.projects_repo = ProjectsRepository(resolved_dir, session_factory)
+        app_instance.state.krutix_auth = KrutixAuthRepository(session_factory)
         app_instance.state.credentials = CredentialStore(resolved_dir)
         app_instance.state.active_streams = ActiveStreamRegistry()
         app_instance.state.uploads = UploadStore(resolved_dir)
