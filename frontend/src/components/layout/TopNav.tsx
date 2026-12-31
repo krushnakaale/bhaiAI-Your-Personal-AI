@@ -226,10 +226,10 @@ export const TopNav: React.FC<TopNavProps> = ({
                   }}
                 >
                   <p className="font-medium" style={{ color: 'var(--dia-text-primary)' }}>
-                    Managed by KRUTIX Tech
+                    AI Models Unavailable
                   </p>
                   <p className="text-[11px]" style={{ color: 'var(--dia-text-muted)' }}>
-                    No active AI models are available right now. Please refresh or contact KRUTIX Tech support.
+                    No active AI models are available right now. Please refresh status or try again shortly.
                   </p>
                   <button
                     type="button"

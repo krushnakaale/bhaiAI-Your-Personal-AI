@@ -26,12 +26,12 @@ export default function App() {
     checkingProviders,
     backendOnline,
     syncError,
+    setSettingsScope,
     hydrate,
     refreshProviders,
     refreshUsage,
     resetUsage,
     clearLocalMemories,
-    refreshMemories,
     addMemory,
     updateMemory,
     deleteMemory,
@@ -127,7 +127,6 @@ export default function App() {
   );
 
   useEffect(() => {
-    void hydrate();
     if (
       typeof window !== 'undefined' &&
       window.location.pathname === '/auth/krutix/callback'
@@ -137,24 +136,26 @@ export default function App() {
     } else {
       void hydrateAuth();
     }
-  }, [completeKrutixCallback, hydrate, hydrateAuth]);
+  }, [completeKrutixCallback, hydrateAuth]);
 
   useEffect(() => {
     if (!ownerScope) return;
+    setSettingsScope(ownerScope);
     setAccountScope(ownerScope);
     setProjectScope(ownerScope);
     clearLocalMemories();
+    void hydrate();
     void hydrateConversations();
     void hydrateProjects();
-    void refreshMemories();
   }, [
     clearLocalMemories,
+    hydrate,
     hydrateConversations,
     hydrateProjects,
     ownerScope,
-    refreshMemories,
     setAccountScope,
     setProjectScope,
+    setSettingsScope,
   ]);
 
   useEffect(() => {
@@ -214,6 +215,9 @@ export default function App() {
       if (mod && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         openDrawer('search');
+      } else if (mod && event.shiftKey && event.key.toLowerCase() === 'l') {
+        event.preventDefault();
+        openDrawer('library');
       } else if (mod && event.shiftKey && event.key.toLowerCase() === 'o') {
         event.preventDefault();
         startNewChat({

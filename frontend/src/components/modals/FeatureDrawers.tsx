@@ -5,16 +5,27 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
+  FileAudio,
+  FileText,
+  Images,
   Info,
   Mic,
   MicOff,
   Search,
   Share2,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { resolveBackendUrl } from '@/services/api';
 import type { ActiveDrawer } from '@/state/useAppStore';
-import type { Conversation, MessageNode, VoiceLanguage } from '@/types/bhaiai';
+import type {
+  ChatAttachment,
+  Conversation,
+  MessageNode,
+  VoiceLanguage,
+} from '@/types/bhaiai';
 
 interface FeatureDrawersProps {
   drawer: Exclude<ActiveDrawer, null | 'settings'>;
@@ -100,11 +111,76 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
   const [query, setQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [libraryFilter, setLibraryFilter] = useState<'all' | 'ai-images' | 'files'>('all');
+  const [libraryQuery, setLibraryQuery] = useState('');
+  const [previewItemId, setPreviewItemId] = useState<string | null>(null);
 
   const searchVoice = useVoiceInput({
     language: voiceLanguage,
     onTranscriptChange: (next) => setQuery(next),
   });
+
+  const libraryItems = useMemo(() => {
+    const byId = new Map<
+      string,
+      {
+        attachment: ChatAttachment;
+        conversationId: string;
+        conversationTitle: string;
+        createdAt: string;
+        isGeneratedImage: boolean;
+        prompt?: string;
+        style?: string;
+        dimensions?: string;
+      }
+    >();
+
+    for (const conv of conversations) {
+      if (conv.archived) continue;
+      for (const node of Object.values(conv.nodes)) {
+        if (!node.attachments || node.attachments.length === 0) continue;
+        const isGenerated =
+          node.generationMode === 'image' ||
+          (node.role === 'assistant' && node.attachments.some((a) => a.kind === 'image'));
+        for (const att of node.attachments) {
+          const existing = byId.get(att.id);
+          const candidateTime = Date.parse(node.createdAt) || 0;
+          const existingTime = existing ? Date.parse(existing.createdAt) || 0 : -1;
+          if (!existing || candidateTime >= existingTime) {
+            byId.set(att.id, {
+              attachment: att,
+              conversationId: conv.id,
+              conversationTitle: conv.title,
+              createdAt: node.createdAt,
+              isGeneratedImage: att.kind === 'image' && (isGenerated || node.role === 'assistant'),
+              prompt: node.imagePrompt,
+              style: node.imageStyle,
+              dimensions: node.imageDimensions,
+            });
+          }
+        }
+      }
+    }
+
+    return Array.from(byId.values()).sort(
+      (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0),
+    );
+  }, [conversations]);
+
+  const filteredLibraryItems = useMemo(() => {
+    const q = libraryQuery.trim().toLowerCase();
+    return libraryItems.filter((item) => {
+      if (libraryFilter === 'ai-images' && !item.isGeneratedImage) return false;
+      if (libraryFilter === 'files' && item.isGeneratedImage) return false;
+      if (!q) return true;
+      return (
+        item.attachment.name.toLowerCase().includes(q) ||
+        item.conversationTitle.toLowerCase().includes(q) ||
+        item.attachment.kind.toLowerCase().includes(q) ||
+        Boolean(item.prompt?.toLowerCase().includes(q))
+      );
+    });
+  }, [libraryFilter, libraryItems, libraryQuery]);
 
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -231,6 +307,238 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
                   )}
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      </ModalShell>
+    );
+  }
+
+  if (drawer === 'library') {
+    const aiImageCount = libraryItems.filter((item) => item.isGeneratedImage).length;
+    const fileCount = libraryItems.length - aiImageCount;
+    const previewItem = previewItemId
+      ? (libraryItems.find((item) => item.attachment.id === previewItemId) ?? null)
+      : null;
+
+    const formatBytes = (bytes: number) => {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    };
+
+    return (
+      <ModalShell
+        title="Media & File Library"
+        subtitle="AI-generated images and uploaded files scoped strictly to your private chats"
+        icon={<Images size={18} style={{ color: 'var(--dia-accent)' }} />}
+        onClose={onClose}
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                ['all', `All (${libraryItems.length})`],
+                ['ai-images', `AI Images (${aiImageCount})`],
+                ['files', `Files & Uploads (${fileCount})`],
+              ] as const
+            ).map(([tabId, label]) => {
+              const active = libraryFilter === tabId;
+              return (
+                <button
+                  key={tabId}
+                  type="button"
+                  onClick={() => setLibraryFilter(tabId)}
+                  className="cursor-pointer rounded-[var(--dia-radius-pill)] border px-3 py-1 text-xs font-medium transition"
+                  style={{
+                    borderColor: active ? 'var(--dia-accent)' : 'var(--dia-border)',
+                    background: active ? 'var(--dia-accent-soft)' : 'var(--dia-bg-surface)',
+                    color: active ? 'var(--dia-accent-text)' : 'var(--dia-text-secondary)',
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+            <input
+              type="text"
+              value={libraryQuery}
+              onChange={(e) => setLibraryQuery(e.target.value)}
+              placeholder="Filter by filename, prompt, or chat..."
+              className="ml-auto min-w-[200px] flex-1 rounded-[var(--dia-radius-control)] border px-3 py-1.5 text-xs outline-none"
+              style={{
+                borderColor: 'var(--dia-border)',
+                background: 'var(--dia-bg-surface)',
+                color: 'var(--dia-text-primary)',
+              }}
+            />
+          </div>
+
+          {previewItem && previewItem.attachment.kind === 'image' && (
+            <div
+              className="rounded-[var(--dia-radius-card)] border p-3"
+              style={{
+                borderColor: 'var(--dia-accent)',
+                background: 'var(--dia-bg-surface)',
+              }}
+            >
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold">
+                    {previewItem.prompt || previewItem.attachment.name}
+                  </div>
+                  <div
+                    className="text-[11px]"
+                    style={{ fontFamily: 'var(--font-mono)', color: 'var(--dia-text-dim)' }}
+                  >
+                    {previewItem.conversationTitle}
+                    {previewItem.style ? ` · ${previewItem.style}` : ''}
+                    {previewItem.dimensions ? ` · ${previewItem.dimensions}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewItemId(null)}
+                  className="cursor-pointer rounded-md p-1 hover:bg-white/10"
+                  aria-label="Close image preview"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <img
+                src={resolveBackendUrl(previewItem.attachment.url)}
+                alt={previewItem.prompt || previewItem.attachment.name}
+                className="max-h-[260px] w-full rounded-[var(--dia-radius-control)] object-contain"
+                style={{ background: 'var(--dia-bg-elevated)' }}
+              />
+            </div>
+          )}
+
+          {filteredLibraryItems.length === 0 ? (
+            <div
+              className="rounded-[var(--dia-radius-card)] border px-4 py-8 text-center text-sm"
+              style={{
+                borderColor: 'var(--dia-border-subtle)',
+                color: 'var(--dia-text-muted)',
+              }}
+            >
+              {libraryItems.length === 0
+                ? 'No generated images or uploaded files yet in your active chats.'
+                : 'No media items matched your current filter.'}
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {filteredLibraryItems.map((item) => {
+                const mediaUrl = resolveBackendUrl(item.attachment.url);
+                const isImage = item.attachment.kind === 'image';
+                return (
+                  <div
+                    key={item.attachment.id}
+                    className="flex flex-col justify-between rounded-[var(--dia-radius-card)] border p-3 transition hover:border-white/25"
+                    style={{
+                      borderColor: 'var(--dia-border-subtle)',
+                      background: 'var(--dia-bg-surface)',
+                    }}
+                  >
+                    <div>
+                      {isImage ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewItemId(item.attachment.id)}
+                          className="group relative mb-2.5 block w-full cursor-pointer overflow-hidden rounded-[var(--dia-radius-control)]"
+                          style={{ background: 'var(--dia-bg-elevated)' }}
+                        >
+                          <img
+                            src={mediaUrl}
+                            alt={item.prompt || item.attachment.name}
+                            loading="lazy"
+                            className="h-36 w-full object-cover transition group-hover:scale-[1.02]"
+                          />
+                          {item.isGeneratedImage && (
+                            <span
+                              className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                              style={{
+                                background: 'rgba(10, 15, 28, 0.78)',
+                                color: 'var(--dia-accent-text)',
+                              }}
+                            >
+                              <Sparkles size={10} /> AI Image
+                            </span>
+                          )}
+                        </button>
+                      ) : (
+                        <div
+                          className="mb-2.5 flex items-center gap-2.5 rounded-[var(--dia-radius-control)] border px-3 py-2.5"
+                          style={{
+                            borderColor: 'var(--dia-border-subtle)',
+                            background: 'var(--dia-bg-elevated)',
+                          }}
+                        >
+                          {item.attachment.kind === 'audio' ? (
+                            <FileAudio size={18} style={{ color: 'var(--dia-accent)' }} />
+                          ) : (
+                            <FileText size={18} style={{ color: 'var(--dia-accent)' }} />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-medium">
+                              {item.attachment.name}
+                            </div>
+                            <div
+                              className="text-[10px] uppercase"
+                              style={{
+                                fontFamily: 'var(--font-mono)',
+                                color: 'var(--dia-text-dim)',
+                              }}
+                            >
+                              {item.attachment.kind} · {formatBytes(item.attachment.size_bytes)}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {(isImage || item.prompt) && (
+                        <div className="truncate text-xs font-medium">
+                          {item.prompt || item.attachment.name}
+                        </div>
+                      )}
+                      <div
+                        className="mt-0.5 truncate text-[11px]"
+                        style={{
+                          fontFamily: 'var(--font-mono)',
+                          color: 'var(--dia-text-dim)',
+                        }}
+                      >
+                        {item.conversationTitle}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--dia-border-subtle)' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectConversation(item.conversationId);
+                          onClose();
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] px-2 py-1 text-[11px] font-medium transition hover:bg-white/10"
+                        style={{ color: 'var(--dia-accent-text)' }}
+                      >
+                        <ExternalLink size={12} /> Open chat
+                      </button>
+                      <a
+                        href={mediaUrl}
+                        download={item.attachment.name}
+                        className="inline-flex items-center gap-1 rounded-[var(--dia-radius-control)] border px-2 py-1 text-[11px] transition hover:bg-white/10"
+                        style={{
+                          borderColor: 'var(--dia-border)',
+                          color: 'var(--dia-text-secondary)',
+                        }}
+                      >
+                        <Download size={12} /> Save
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

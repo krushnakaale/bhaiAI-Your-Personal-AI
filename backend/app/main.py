@@ -26,7 +26,11 @@ from app.config import (
 from app.db import create_db_session_factory
 from app.security.credentials import CredentialStore
 from app.services.conversations_repo import ConversationsRepository
-from app.services.krutix_auth import KrutixAuthRepository, SlidingWindowRateLimiter
+from app.services.krutix_auth import (
+    SESSION_COOKIE_NAME,
+    KrutixAuthRepository,
+    SlidingWindowRateLimiter,
+)
 from app.services.memory_repo import MemoryRepository
 from app.services.projects_repo import ProjectsRepository
 from app.services.providers import ActiveStreamRegistry
@@ -96,6 +100,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 "/api/providers",
                 "/api/settings",
                 "/api/projects",
+                "/api/uploads",
             )
         ):
             response.headers["Cache-Control"] = "private, no-store"
@@ -110,21 +115,30 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             and request.url.path.startswith("/api/")
             and request.url.path != "/api/health"
         ):
-            is_media_read = request.method == "GET" and request.url.path.startswith("/api/uploads/")
             provided = request.headers.get("x-bhaiai-token") or request.query_params.get("token")
-            if not is_media_read and not (provided and hmac.compare_digest(provided, expected_token)):
+            has_valid_token = bool(provided and hmac.compare_digest(provided, expected_token))
+            has_sso_session = (
+                request.method == "GET"
+                and request.url.path.startswith("/api/uploads/")
+                and app_instance.state.krutix_auth.get_user_for_session(
+                    request.cookies.get(SESSION_COOKIE_NAME)
+                )
+                is not None
+            )
+            if not has_valid_token and not has_sso_session:
                 return JSONResponse(
                     status_code=401,
                     content={"detail": "Valid X-BhaiAI-Token header is required for this deployment."},
                 )
         return await call_next(request)
 
+    cors_origins = get_cors_origins()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=get_cors_origins(),
-        allow_credentials=False,
+        allow_origins=cors_origins,
+        allow_credentials=("*" not in cors_origins),
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-BhaiAI-Token"],
+        allow_headers=["Content-Type", "X-BhaiAI-Token", "X-Operator-Secret"],
     )
 
     app.include_router(router)

@@ -1,36 +1,36 @@
-"""KRUTIX Tech exclusive SSO authentication service and SQLite session store."""
+"""Local Bhai AI session store and external SSO coordinator."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import hashlib
-import secrets
+import logging
 import threading
 import time
-from urllib.parse import urlencode, urlparse
+import secrets
 
 import httpx
+from sqlalchemy import delete
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import (
-    get_cors_origins,
-    get_krutix_base_url,
-    get_krutix_client_id,
-)
 from app.db import KrutixUserRecord, UserSessionRecord
 from app.schemas.auth import AuthIntent, KrutixAuthStatusResponse, KrutixUserItem
-from app.security.credentials import CredentialStore, redact_secrets
+from app.security.credentials import CredentialStore
+from app.services.identity_provider import (
+    CALLBACK_PATH,
+    ExternalIdentity,
+    IdentityProviderAdapter,
+    IdentityProviderError,
+    KrutixIdentityAdapter,
+    validate_sso_redirect_uri,
+)
 
 SESSION_COOKIE_NAME = "bhaiai_krutix_session"
 _SESSION_TTL_DAYS = 14
-_CALLBACK_PATH = "/auth/krutix/callback"
+_CALLBACK_PATH = CALLBACK_PATH
 
-
-class KrutixAuthError(Exception):
-    def __init__(self, message: str, *, status_code: int = 400, code: str = "AUTH_ERROR") -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.code = code
+KrutixAuthError = IdentityProviderError
+security_logger = logging.getLogger("bhaiai.security")
 
 
 def _now_utc() -> datetime:
@@ -54,27 +54,8 @@ def _to_user_item(row: KrutixUserRecord) -> KrutixUserItem:
 
 
 def validate_redirect_uri(redirect_uri: str) -> str:
-    """Allow only explicit local dev callbacks or configured CORS frontend origins."""
-    clean = redirect_uri.strip()
-    parsed = urlparse(clean)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise KrutixAuthError("Invalid callback redirect_uri.", status_code=400, code="INVALID_REDIRECT_URI")
-    if parsed.path != _CALLBACK_PATH or parsed.query or parsed.fragment:
-        raise KrutixAuthError(
-            f"Callback URI must point cleanly to {_CALLBACK_PATH}.",
-            status_code=400,
-            code="INVALID_REDIRECT_URI",
-        )
-
-    origin = f"{parsed.scheme}://{parsed.netloc}"
-    allowed_origins = set(get_cors_origins())
-    if "*" not in allowed_origins and origin not in allowed_origins:
-        raise KrutixAuthError(
-            f"Callback origin '{origin}' is not allowlisted for KRUTIX SSO.",
-            status_code=400,
-            code="DISALLOWED_REDIRECT_URI",
-        )
-    return f"{origin}{_CALLBACK_PATH}"
+    """Validate callback URI through the identity provider rules."""
+    return validate_sso_redirect_uri(redirect_uri)
 
 
 def build_authorize_url(
@@ -82,28 +63,19 @@ def build_authorize_url(
     redirect_uri: str,
     state: str,
     intent: AuthIntent = "login",
+    adapter: IdentityProviderAdapter | None = None,
 ) -> str:
-    """Construct the sanctioned KRUTIX Tech GET /sso/authorize URL."""
-    safe_redirect = validate_redirect_uri(redirect_uri)
-    clean_state = state.strip()
-    if not clean_state or len(clean_state) > 500:
-        raise KrutixAuthError("Missing or invalid CSRF state.", status_code=400, code="INVALID_STATE")
-
-    base_url = get_krutix_base_url()
-    client_id = get_krutix_client_id()
-    query = urlencode(
-        {
-            "client_id": client_id,
-            "redirect_uri": safe_redirect,
-            "state": clean_state,
-            "intent": intent,
-        }
+    """Construct the external SSO authorize redirect URL via the active IdP adapter."""
+    active_adapter = adapter or KrutixIdentityAdapter()
+    return active_adapter.build_authorize_url(
+        redirect_uri=redirect_uri,
+        state=state,
+        intent=intent,
     )
-    return f"{base_url}/sso/authorize?{query}"
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe in-memory rate limiter for auth and secret configuration endpoints."""
+    """Thread-safe in-memory rate limiter for auth and operator endpoints."""
 
     def __init__(self, max_requests: int = 25, window_sec: float = 60.0) -> None:
         self._max_requests = max_requests
@@ -118,7 +90,7 @@ class SlidingWindowRateLimiter:
             entries = [ts for ts in self._buckets.get(key, []) if ts > cutoff]
             if len(entries) >= self._max_requests:
                 self._buckets[key] = entries
-                raise KrutixAuthError(
+                raise IdentityProviderError(
                     "Too many authentication attempts. Please wait a minute and retry.",
                     status_code=429,
                     code="RATE_LIMITED",
@@ -127,12 +99,21 @@ class SlidingWindowRateLimiter:
             self._buckets[key] = entries
 
 
-class KrutixAuthRepository:
-    """Exchanges KRUTIX one-time SSO codes and persists verified user sessions in SQLite."""
+class IdentitySessionRepository:
+    """Manages local Bhai AI user mappings and hashed HTTP sessions independently of the IdP."""
 
-    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        adapter: IdentityProviderAdapter | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self._adapter: IdentityProviderAdapter = adapter or KrutixIdentityAdapter()
         self._lock = threading.RLock()
+
+    @property
+    def adapter(self) -> IdentityProviderAdapter:
+        return self._adapter
 
     def build_status(
         self,
@@ -140,16 +121,10 @@ class KrutixAuthRepository:
         user: KrutixUserItem | None,
         credentials: CredentialStore,
     ) -> KrutixAuthStatusResponse:
-        base_url = get_krutix_base_url()
-        secret = credentials.get_secret("krutix") or ""
         return KrutixAuthStatusResponse(
             authenticated=user is not None,
             user=user,
-            sso_configured=len(secret.strip()) >= 16,
-            krutix_base_url=base_url,
-            client_id=get_krutix_client_id(),
-            authorize_endpoint=f"{base_url}/sso/authorize",
-            register_portal_url=f"{base_url}/register",
+            sso_configured=self._adapter.is_configured(credentials),
         )
 
     def get_user_for_session(self, raw_token: str | None) -> KrutixUserItem | None:
@@ -182,21 +157,23 @@ class KrutixAuthRepository:
                 sess_row = session.get(UserSessionRecord, token_hash)
                 if sess_row is None:
                     return False
+                user_id = sess_row.user_id
                 session.delete(sess_row)
                 session.commit()
+                security_logger.info("session_revoked user_id=%s", user_id)
                 return True
 
-    def _upsert_user_and_session(self, user_data: dict[str, object]) -> tuple[str, KrutixUserItem]:
-        user_id = str(user_data.get("id") or "").strip()
-        email = str(user_data.get("email") or "").strip().lower()
-        name = str(user_data.get("name") or "").strip() or email.split("@", 1)[0]
-        if not user_id or not email:
-            raise KrutixAuthError(
-                "KRUTIX returned an incomplete user identity.",
-                status_code=502,
-                code="INVALID_UPSTREAM_USER",
-            )
+    def purge_expired_sessions(self) -> int:
+        now_iso = _now_utc().isoformat()
+        with self._lock:
+            with self._session_factory() as session:
+                result = session.execute(
+                    delete(UserSessionRecord).where(UserSessionRecord.expires_at <= now_iso)
+                )
+                session.commit()
+                return int(result.rowcount or 0)
 
+    def _upsert_user_and_session(self, identity: ExternalIdentity) -> tuple[str, KrutixUserItem]:
         now = _now_utc()
         now_iso = now.isoformat()
         expires_iso = (now + timedelta(days=_SESSION_TTL_DAYS)).isoformat()
@@ -205,36 +182,41 @@ class KrutixAuthRepository:
 
         with self._lock:
             with self._session_factory() as session:
-                existing = session.get(KrutixUserRecord, user_id)
+                existing = session.get(KrutixUserRecord, identity.external_id)
                 if existing is None:
                     existing = KrutixUserRecord(
-                        id=user_id,
-                        name=name[:160],
-                        email=email[:254],
-                        email_verified=bool(user_data.get("emailVerified", True)),
-                        provider=str(user_data.get("provider") or "krutix")[:32],
-                        joined_at=str(user_data.get("joinedAt") or "")[:64],
+                        id=identity.external_id[:128],
+                        name=identity.name[:160],
+                        email=identity.email[:254],
+                        email_verified=bool(identity.email_verified),
+                        provider=identity.provider[:32],
+                        joined_at=identity.joined_at[:64],
                         last_login_at=now_iso,
                     )
                     session.add(existing)
                 else:
-                    existing.name = name[:160]
-                    existing.email = email[:254]
-                    existing.email_verified = bool(user_data.get("emailVerified", True))
-                    existing.provider = str(user_data.get("provider") or existing.provider or "krutix")[:32]
-                    if user_data.get("joinedAt"):
-                        existing.joined_at = str(user_data["joinedAt"])[:64]
+                    existing.name = identity.name[:160]
+                    existing.email = identity.email[:254]
+                    existing.email_verified = bool(identity.email_verified)
+                    existing.provider = (identity.provider or existing.provider)[:32]
+                    if identity.joined_at:
+                        existing.joined_at = identity.joined_at[:64]
                     existing.last_login_at = now_iso
 
                 session.add(
                     UserSessionRecord(
                         token_hash=token_hash,
-                        user_id=user_id,
+                        user_id=existing.id,
                         expires_at=expires_iso,
                         created_at=now_iso,
                     )
                 )
                 session.commit()
+                security_logger.info(
+                    "sso_session_created user_id=%s provider=%s",
+                    existing.id,
+                    existing.provider,
+                )
                 return raw_session, _to_user_item(existing)
 
     async def exchange_code(
@@ -245,90 +227,13 @@ class KrutixAuthRepository:
         credentials: CredentialStore,
         http_client: httpx.AsyncClient | None = None,
     ) -> tuple[str, KrutixUserItem]:
-        safe_redirect = validate_redirect_uri(redirect_uri)
-        clean_code = code.strip()
-        if not clean_code:
-            raise KrutixAuthError("Authorization code is missing.", status_code=400, code="INVALID_CODE")
+        identity = await self._adapter.exchange_code(
+            code=code,
+            redirect_uri=redirect_uri,
+            credentials=credentials,
+            http_client=http_client,
+        )
+        return self._upsert_user_and_session(identity)
 
-        client_secret = (credentials.get_secret("krutix") or "").strip()
-        if len(client_secret) < 16:
-            raise KrutixAuthError(
-                "KRUTIX_CLIENT_SECRET is not configured in bhaiAI. Set it in backend/.env or the KRUTIX Sign In dialog.",
-                status_code=503,
-                code="SSO_UNCONFIGURED",
-            )
 
-        base_url = get_krutix_base_url()
-        client_id = get_krutix_client_id()
-        exchange_url = f"{base_url}/api/v1/sso/exchange"
-
-        try:
-            if http_client is not None:
-                resp = await http_client.post(
-                    exchange_url,
-                    headers={
-                        "Content-Type": "application/json",
-                        "X-Krutix-Client-Secret": client_secret,
-                    },
-                    json={
-                        "client_id": client_id,
-                        "code": clean_code,
-                        "redirect_uri": safe_redirect,
-                    },
-                    timeout=12.0,
-                )
-            else:
-                async with httpx.AsyncClient(timeout=12.0) as client:
-                    resp = await client.post(
-                        exchange_url,
-                        headers={
-                            "Content-Type": "application/json",
-                            "X-Krutix-Client-Secret": client_secret,
-                        },
-                        json={
-                            "client_id": client_id,
-                            "code": clean_code,
-                            "redirect_uri": safe_redirect,
-                        },
-                    )
-        except httpx.TimeoutException as exc:
-            raise KrutixAuthError(
-                "Timed out verifying KRUTIX SSO code.",
-                status_code=504,
-                code="UPSTREAM_TIMEOUT",
-            ) from exc
-        except httpx.ConnectError as exc:
-            raise KrutixAuthError(
-                f"Cannot reach KRUTIX Tech auth server ({base_url}).",
-                status_code=502,
-                code="UPSTREAM_UNREACHABLE",
-            ) from exc
-        except Exception as exc:
-            safe_msg = redact_secrets(str(exc), [client_secret])
-            raise KrutixAuthError(
-                f"KRUTIX SSO verification failed: {safe_msg}",
-                status_code=502,
-                code="UPSTREAM_ERROR",
-            ) from exc
-
-        try:
-            payload = resp.json()
-        except Exception:
-            payload = {}
-
-        if resp.status_code != 200 or not isinstance(payload, dict) or not payload.get("ok"):
-            raw_err = str(payload.get("error") or f"KRUTIX authentication failed (HTTP {resp.status_code}).")
-            safe_err = redact_secrets(raw_err, [client_secret])
-            err_code = str(payload.get("code") or f"HTTP_{resp.status_code}")
-            mapped_status = resp.status_code if 400 <= resp.status_code < 600 else 502
-            raise KrutixAuthError(safe_err, status_code=mapped_status, code=err_code)
-
-        user_obj = payload.get("user")
-        if not isinstance(user_obj, dict):
-            raise KrutixAuthError(
-                "KRUTIX exchange response did not include user profile.",
-                status_code=502,
-                code="INVALID_UPSTREAM_USER",
-            )
-
-        return self._upsert_user_and_session(user_obj)
+KrutixAuthRepository = IdentitySessionRepository

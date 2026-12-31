@@ -3,6 +3,7 @@ import {
   Archive,
   Check,
   FolderCode,
+  Images,
   LogIn,
   MoreHorizontal,
   PanelLeftClose,
@@ -365,6 +366,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             style={{ fontFamily: 'var(--font-mono)' }}
           >
             Ctrl+K
+          </kbd>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenDrawer('library')}
+          className="flex w-full cursor-pointer items-center justify-between rounded-[var(--dia-radius-control)] px-2.5 py-2 text-[13px] transition hover:bg-white/8"
+          style={{ color: 'var(--dia-text-secondary)' }}
+        >
+          <span className="flex items-center gap-2.5">
+            <Images size={16} />
+            <span>Library</span>
+          </span>
+          <kbd
+            className="hidden text-[10px] opacity-60 sm:inline"
+            style={{ fontFamily: 'var(--font-mono)' }}
+          >
+            Ctrl+Shift+L
           </kbd>
         </button>
 

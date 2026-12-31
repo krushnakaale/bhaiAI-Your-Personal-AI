@@ -317,7 +317,7 @@ async def probe_gemini(
                 configured=False,
                 reachable=False,
                 status="not_configured",
-                message="No Gemini API key configured. Add your key in Settings -> AI Models.",
+                message="Google Gemini API key is not configured on this server.",
             ),
             [],
         )
@@ -595,7 +595,7 @@ async def probe_openai_provider(
                 configured=False,
                 reachable=False,
                 status="not_configured",
-                message=f"No {spec.name} key configured. Optional — add your key in Settings -> AI Models.",
+                message=f"{spec.name} API key is not configured on this server.",
             ),
             [],
         )
@@ -1243,8 +1243,7 @@ async def stream_gemini_chat(
             {
                 "code": "PAID_MODEL_APPROVAL_REQUIRED",
                 "message": (
-                    f"Model '{model_id}' is not classified as free-tier eligible. "
-                    "Select a Flash/free-tier model or enable 'Allow non-free-tier models' in Settings -> AI Models."
+                    f"Model '{model_id}' requires 'Full model access' to be enabled in Settings -> AI Models."
                 ),
             },
         )
@@ -1628,8 +1627,7 @@ async def stream_openai_chat(
             {
                 "code": "PAID_MODEL_APPROVAL_REQUIRED",
                 "message": (
-                    f"Model '{model_id}' is not free-tier eligible on OpenRouter. "
-                    "Select a ':free' model or enable 'Allow non-free-tier models' in Settings -> AI Models."
+                    f"Model '{model_id}' requires 'Full model access' to be enabled in Settings -> AI Models."
                 ),
             },
         )

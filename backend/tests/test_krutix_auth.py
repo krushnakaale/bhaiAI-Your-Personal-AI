@@ -156,6 +156,7 @@ def test_krutix_sso_lifecycle_and_security_guards(tmp_path: Path, monkeypatch) -
             )
             assert ex.status_code == 200
             ex_body = ex.json()
+            assert set(ex_body.keys()) == {"authenticated", "user", "sso_configured"}
             assert ex_body["authenticated"] is True
             assert ex_body["user"]["id"] == "usr_krutix_01"
             assert ex_body["user"]["email"] == "krushna@krutix-tech.example"
@@ -185,6 +186,7 @@ def test_krutix_sso_lifecycle_and_security_guards(tmp_path: Path, monkeypatch) -
             client2.cookies.set("bhaiai_krutix_session", cookie_val)
             restored = client2.get("/api/auth/session")
             assert restored.status_code == 200
+            assert set(restored.json().keys()) == {"authenticated", "user", "sso_configured"}
             assert restored.json()["authenticated"] is True
             assert restored.json()["user"]["name"] == "Krushna Kale"
 
@@ -334,9 +336,7 @@ def test_per_user_isolation_csrf_headers_and_rate_limit(tmp_path: Path, monkeypa
             assert del_conv.status_code == 200
             assert del_conv.json() == {"deleted": False}
             assert other_client.get(f"/api/uploads/{krushna_upload_id}").status_code == 403
-            del_upload = other_client.delete(f"/api/uploads/{krushna_upload_id}")
-            assert del_upload.status_code == 200
-            assert del_upload.json() == {"deleted": False}
+            assert other_client.delete(f"/api/uploads/{krushna_upload_id}").status_code == 403
             assert (
                 other_client.patch(
                     f"/api/memories/{krushna_mem_id}",
@@ -349,11 +349,118 @@ def test_per_user_isolation_csrf_headers_and_rate_limit(tmp_path: Path, monkeypa
             assert del_mem.json() == {"deleted": False}
             assert other_client.get(f"/api/projects/{krushna_proj_id}/tree").status_code == 404
 
+            # Settings & Usage isolation checks across accounts
+            assert (
+                krushna_client.patch(
+                    "/api/settings",
+                    json={"custom_instructions": {"about_user": "Krushna private instructions"}},
+                ).status_code
+                == 200
+            )
+            other_settings = other_client.get("/api/settings").json()
+            assert other_settings["custom_instructions"]["about_user"] == ""
+            other_client.patch(
+                "/api/settings",
+                json={"custom_instructions": {"about_user": "Other user instructions"}},
+            )
+            other_client.post("/api/settings/reset")
+            assert (
+                krushna_client.get("/api/settings").json()["custom_instructions"]["about_user"]
+                == "Krushna private instructions"
+            )
+
+            # Usage logs & resets are strictly scoped per account
+            app_ref = other_client.app
+            app_ref.state.settings_repo.record_usage(
+                provider_id="gemini",
+                model_id="gemini-3-flash-preview",
+                prompt_tokens=100,
+                completion_tokens=50,
+                total_tokens=150,
+                owner_id="user:usr_krushna",
+            )
+            app_ref.state.settings_repo.record_usage(
+                provider_id="gemini",
+                model_id="gemini-3-flash-preview",
+                prompt_tokens=10,
+                completion_tokens=5,
+                total_tokens=15,
+                owner_id="user:usr_other",
+            )
+            assert krushna_client.get("/api/usage").json()["total_tokens"] == 150
+            assert other_client.get("/api/usage").json()["total_tokens"] == 15
+            other_client.post("/api/usage/reset")
+            assert other_client.get("/api/usage").json()["total_tokens"] == 0
+            assert krushna_client.get("/api/usage").json()["total_tokens"] == 150
+
+            # Managed project isolation + cross-user streaming attachment guard
+            kr_managed = krushna_client.post(
+                "/api/projects",
+                json={"name": "Managed Workspace"},
+            )
+            assert kr_managed.status_code == 200
+            kr_managed_root = kr_managed.json()["rootPath"]
+            assert (
+                other_client.post(
+                    "/api/projects",
+                    json={"name": "Hijack Managed", "root_path": kr_managed_root},
+                ).status_code
+                == 403
+            )
+            monkeypatch.setenv("GEMINI_API_KEY", "AIzaDummyTestKeyForAttachmentCheck123")
+            cross_stream = other_client.post(
+                "/api/chat/stream",
+                json={
+                    "provider_id": "gemini",
+                    "model_id": "gemini-3-flash-preview",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": "Read Krushna attachment",
+                            "attachment_ids": [krushna_upload_id],
+                        }
+                    ],
+                },
+            )
+            assert cross_stream.status_code == 403
+            monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+        # Unattributed legacy attachment metadata (missing owner_id) stays blocked for guests & users
+        legacy_meta = tmp_path / "uploads" / "att_deadbeef1234.meta.json"
+        legacy_bin = tmp_path / "uploads" / "att_deadbeef1234.bin"
+        legacy_meta.write_text(
+            json.dumps(
+                {
+                    "id": "att_deadbeef1234",
+                    "name": "legacy_secret.txt",
+                    "mime_type": "text/plain",
+                    "size_bytes": 11,
+                    "kind": "text",
+                }
+            ),
+            encoding="utf-8",
+        )
+        legacy_bin.write_bytes(b"legacy file")
+
         # Guest after logout cannot see Krushna's data either, plus rate limiter
         with TestClient(create_app(data_dir=tmp_path)) as anon_client:
             anon_convs = anon_client.get("/api/conversations").json()["conversations"]
             assert [c["id"] for c in anon_convs] == ["conv_guest_1"]
             assert anon_client.get(f"/api/uploads/{krushna_upload_id}").status_code == 403
+            assert anon_client.get("/api/uploads/att_deadbeef1234").status_code == 403
+
+            # Auth-required upload guard rejects anonymous guests cleanly when enabled
+            monkeypatch.setenv("BHAIAI_REQUIRE_AUTH_FOR_UPLOADS", "true")
+            assert (
+                anon_client.post(
+                    "/api/uploads",
+                    params={"filename": "guest.txt"},
+                    content=b"blocked",
+                    headers={"Content-Type": "text/plain"},
+                ).status_code
+                == 401
+            )
+            monkeypatch.delenv("BHAIAI_REQUIRE_AUTH_FOR_UPLOADS", raising=False)
 
             # Rate limiter enforces 429 on excessive auth requests
             statuses = [
@@ -369,13 +476,46 @@ def test_per_user_isolation_csrf_headers_and_rate_limit(tmp_path: Path, monkeypa
             ]
             assert 429 in statuses
 
-        # Krushna session still owns everything intact + CSRF guard blocks untrusted Origin
+        # Krushna session still owns everything intact + attachment headers + CSRF + orphan cleanup
         with TestClient(create_app(data_dir=tmp_path)) as restored_krushna:
             restored_krushna.cookies.set("bhaiai_krutix_session", krushna_cookie)
             kr_convs = restored_krushna.get("/api/conversations").json()["conversations"]
             assert [c["id"] for c in kr_convs] == ["conv_krushna_private"]
             assert kr_convs[0]["title"] == "Krushna Private Strategy"
-            assert restored_krushna.get(f"/api/uploads/{krushna_upload_id}").status_code == 200
+
+            kr_att_res = restored_krushna.get(f"/api/uploads/{krushna_upload_id}")
+            assert kr_att_res.status_code == 200
+            assert "no-store" in (kr_att_res.headers.get("cache-control") or "")
+            assert kr_att_res.headers.get("x-content-type-options") == "nosniff"
+
+            # Conversation linking attachment -> deleting conversation cleans up orphaned upload safely
+            assert (
+                restored_krushna.put(
+                    "/api/conversations/conv_krushna_with_file",
+                    json={
+                        "id": "conv_krushna_with_file",
+                        "title": "File Cleanup Chat",
+                        "createdAt": "2026-12-30T10:03:00Z",
+                        "updatedAt": "2026-12-30T10:03:00Z",
+                        "providerId": "gemini",
+                        "modelId": "gemini-3-flash-preview",
+                        "nodes": {
+                            "n1": {
+                                "id": "n1",
+                                "role": "user",
+                                "content": "Attached",
+                                "attachments": [{"id": krushna_upload_id, "name": "secret_notes.txt"}],
+                            }
+                        },
+                        "rootIds": ["n1"],
+                    },
+                ).status_code
+                == 200
+            )
+            assert restored_krushna.delete("/api/conversations/conv_krushna_with_file").json() == {"deleted": True}
+            assert restored_krushna.get(f"/api/uploads/{krushna_upload_id}").status_code == 404
+            # Legacy unattributed file is untouched during orphan cleanup
+            assert legacy_bin.exists()
 
             csrf_blocked = restored_krushna.post(
                 "/api/auth/logout",
@@ -389,7 +529,7 @@ def test_per_user_isolation_csrf_headers_and_rate_limit(tmp_path: Path, monkeypa
             assert "data_dir" not in health
             assert "runtime" not in health
 
-            # 7) Non-operator users cannot view/overwrite/delete KRUTIX secrets or AI provider keys
+            # 7) Non-operator users cannot view/overwrite/delete secrets or AI provider keys
             monkeypatch.setenv("BHAIAI_ALLOW_UI_CREDENTIAL_MANAGEMENT", "false")
             assert (
                 restored_krushna.post(
@@ -417,5 +557,220 @@ def test_per_user_isolation_csrf_headers_and_rate_limit(tmp_path: Path, monkeypa
                 headers={"X-Operator-Secret": "krutix_ops_master_secret_999"},
             )
             assert ops_ok.status_code == 200
+    finally:
+        server.shutdown()
+
+
+def test_invalid_identity_expired_session_cross_origin_cookies_and_legacy_migrations(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import sqlite3
+
+    mock_state = _MockKrutixState()
+    mock_state.valid_codes = {"code_unverified", "code_missing_email", "code_valid_cookie"}
+    mock_state.code_users = {
+        "code_unverified": {
+            "id": "usr_unverified",
+            "name": "Unverified",
+            "email": "unverified@krutix-tech.example",
+            "emailVerified": False,
+            "provider": "credential",
+        },
+        "code_missing_email": {
+            "id": "usr_no_email",
+            "name": "NoEmail",
+            "email": "",
+            "emailVerified": True,
+            "provider": "google",
+        },
+        "code_valid_cookie": {
+            "id": "usr_cookie",
+            "name": "Cookie User",
+            "email": "cookie@krutix-tech.example",
+            "emailVerified": True,
+            "provider": "google",
+        },
+    }
+    server, port = _start_mock_krutix_server(mock_state)
+    monkeypatch.setenv("KRUTIX_BASE_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("KRUTIX_CLIENT_ID", "bhaiai-web")
+    monkeypatch.setenv("KRUTIX_CLIENT_SECRET", mock_state.expected_secret)
+
+    try:
+        # 1) Legacy pre-isolation SQLite DB migration preserves old rows safely under 'legacy'
+        legacy_dir = tmp_path / "legacy_data"
+        legacy_dir.mkdir()
+        legacy_db = legacy_dir / "bhaiai.db"
+        conn = sqlite3.connect(legacy_db)
+        conn.executescript(
+            """
+            CREATE TABLE settings (
+                key VARCHAR(64) PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at DATETIME NOT NULL
+            );
+            CREATE TABLE usage_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider_id VARCHAR(32) NOT NULL,
+                model_id VARCHAR(128) NOT NULL,
+                prompt_tokens INTEGER NOT NULL,
+                completion_tokens INTEGER NOT NULL,
+                total_tokens INTEGER NOT NULL,
+                status VARCHAR(32) NOT NULL,
+                created_at DATETIME NOT NULL
+            );
+            CREATE TABLE conversations (
+                id VARCHAR(64) PRIMARY KEY,
+                title VARCHAR(200) NOT NULL,
+                pinned BOOLEAN NOT NULL,
+                archived BOOLEAN NOT NULL,
+                provider_id VARCHAR(32) NOT NULL,
+                model_id VARCHAR(200) NOT NULL,
+                payload_json TEXT NOT NULL,
+                updated_at VARCHAR(64) NOT NULL
+            );
+            CREATE TABLE memories (
+                id VARCHAR(64) PRIMARY KEY,
+                content TEXT NOT NULL,
+                category VARCHAR(32) NOT NULL,
+                pinned BOOLEAN NOT NULL,
+                created_at VARCHAR(64) NOT NULL,
+                updated_at VARCHAR(64) NOT NULL
+            );
+            CREATE TABLE projects (
+                id VARCHAR(64) PRIMARY KEY,
+                name VARCHAR(120) NOT NULL,
+                root_path TEXT NOT NULL,
+                description TEXT NOT NULL,
+                created_at VARCHAR(64) NOT NULL,
+                updated_at VARCHAR(64) NOT NULL
+            );
+            INSERT INTO settings (key, payload_json, updated_at)
+            VALUES ('default', '{"personalization":{"display_name":"Legacy Pre-Auth User"}}', '2026-12-01T00:00:00Z');
+            INSERT INTO usage_logs (provider_id, model_id, prompt_tokens, completion_tokens, total_tokens, status, created_at)
+            VALUES ('gemini', 'gemini-3-flash-preview', 500, 499, 999, 'complete', '2026-12-01T00:00:00Z');
+            INSERT INTO conversations (id, title, pinned, archived, provider_id, model_id, payload_json, updated_at)
+            VALUES ('conv_legacy', 'Old Legacy Chat', 0, 0, 'gemini', 'gemini-3-flash-preview', '{"id":"conv_legacy","title":"Old Legacy Chat","createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-01T00:00:00Z","providerId":"gemini","modelId":"gemini-3-flash-preview","nodes":{},"rootIds":[]}', '2026-12-01T00:00:00Z');
+            INSERT INTO memories (id, content, category, pinned, created_at, updated_at)
+            VALUES ('mem_legacy', 'Old legacy memory', 'fact', 0, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+            INSERT INTO projects (id, name, root_path, description, created_at, updated_at)
+            VALUES ('proj_legacy', 'Legacy Project', 'E:\\\\legacy_proj', '', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        # Run migrations twice idempotently
+        create_db_session_factory(legacy_db)
+        sf = create_db_session_factory(legacy_db)
+
+        conn2 = sqlite3.connect(legacy_db)
+        for tbl in ("settings", "usage_logs", "conversations", "memories", "projects"):
+            rows = conn2.execute(f"SELECT user_id FROM {tbl}").fetchall()
+            assert rows == [("legacy",)]
+        conn2.close()
+
+        with TestClient(create_app(data_dir=legacy_dir)) as mig_client:
+            # Guest does NOT inherit pre-migration legacy rows
+            assert mig_client.get("/api/conversations").json()["conversations"] == []
+            assert mig_client.get("/api/memories").json()["memories"] == []
+            assert mig_client.get("/api/projects").json()["projects"] == []
+            assert mig_client.get("/api/usage").json()["total_tokens"] == 0
+            assert mig_client.get("/api/settings").json()["personalization"]["display_name"] != "Legacy Pre-Auth User"
+
+            # 2) Invalid / unverified identities are rejected without creating sessions
+            assert (
+                mig_client.post(
+                    "/api/auth/krutix/callback",
+                    json={"code": "code_unverified", "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback"},
+                ).status_code
+                == 403
+            )
+            assert (
+                mig_client.post(
+                    "/api/auth/krutix/callback",
+                    json={"code": "code_missing_email", "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback"},
+                ).status_code
+                == 502
+            )
+            with sf() as db_sess:
+                assert db_sess.query(UserSessionRecord).count() == 0
+
+            # Expired sessions are rejected and cleaned up automatically
+            with sf() as db_sess:
+                from app.db import KrutixUserRecord
+                import hashlib
+
+                db_sess.add(
+                    KrutixUserRecord(
+                        id="usr_exp",
+                        name="Expired",
+                        email="expired@krutix-tech.example",
+                        email_verified=True,
+                        provider="google",
+                        joined_at="",
+                        last_login_at="2025-01-01T00:00:00+00:00",
+                    )
+                )
+                db_sess.add(
+                    UserSessionRecord(
+                        token_hash=hashlib.sha256(b"expired_raw_token_123").hexdigest(),
+                        user_id="usr_exp",
+                        expires_at="2025-01-02T00:00:00+00:00",
+                        created_at="2025-01-01T00:00:00+00:00",
+                    )
+                )
+                db_sess.commit()
+
+            mig_client.cookies.set("bhaiai_krutix_session", "expired_raw_token_123")
+            assert mig_client.get("/api/auth/session").json()["authenticated"] is False
+            mig_client.cookies.clear()
+
+        # 3) Explicit CORS + cross-origin SameSite=None; Secure cookie policy & wildcard guard
+        monkeypatch.setenv("BHAIAI_CORS_ORIGINS", "https://app.bhaiai.example")
+        monkeypatch.setenv("BHAIAI_CROSS_ORIGIN_COOKIES", "true")
+        with TestClient(create_app(data_dir=tmp_path / "cors_explicit")) as cors_client:
+            pre = cors_client.options(
+                "/api/auth/session",
+                headers={
+                    "Origin": "https://app.bhaiai.example",
+                    "Access-Control-Request-Method": "GET",
+                },
+            )
+            assert pre.headers.get("access-control-allow-origin") == "https://app.bhaiai.example"
+            assert pre.headers.get("access-control-allow-credentials") == "true"
+
+            cb = cors_client.post(
+                "/api/auth/krutix/callback",
+                json={"code": "code_valid_cookie", "redirect_uri": "https://app.bhaiai.example/auth/krutix/callback"},
+                headers={"Origin": "https://app.bhaiai.example"},
+            )
+            assert cb.status_code == 200
+            set_cookie = cb.headers.get("set-cookie", "").lower()
+            assert "httponly" in set_cookie
+            assert "samesite=none" in set_cookie
+            assert "secure" in set_cookie
+
+            out = cors_client.post(
+                "/api/auth/logout",
+                headers={"Origin": "https://app.bhaiai.example"},
+            )
+            assert out.status_code == 200
+            del_cookie = out.headers.get("set-cookie", "").lower()
+            assert "samesite=none" in del_cookie
+            assert "secure" in del_cookie
+
+        # Wildcard origin NEVER combines with allow-credentials=true
+        monkeypatch.setenv("BHAIAI_CORS_ORIGINS", "*")
+        with TestClient(create_app(data_dir=tmp_path / "cors_wildcard")) as wild_client:
+            wild = wild_client.options(
+                "/api/auth/session",
+                headers={
+                    "Origin": "https://any.example",
+                    "Access-Control-Request-Method": "GET",
+                },
+            )
+            assert wild.headers.get("access-control-allow-credentials") != "true"
     finally:
         server.shutdown()

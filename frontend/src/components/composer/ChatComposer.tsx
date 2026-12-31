@@ -407,7 +407,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         >
           <span className="flex items-center gap-2">
             <AlertCircle size={15} className="shrink-0 text-amber-300" />
-            <span>AI service is managed by KRUTIX Tech and is currently unavailable.</span>
+            <span>AI service is currently unavailable on this server.</span>
           </span>
           <button
             type="button"
@@ -713,7 +713,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 ? 'Ask anything to search the live web & cite sources…'
                 : hasReadyProvider
                   ? `Message ${currentModel?.display_name ?? 'bhaiAI'}, drop files, or speak…`
-                  : 'AI service is temporarily unavailable — managed by KRUTIX Tech…'
+                  : 'AI service connecting or temporarily unavailable…'
           }
           className="w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:opacity-60"
           style={{ color: 'var(--dia-text-primary)', maxHeight: '210px' }}
@@ -943,7 +943,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               onClick={() => {
                 if (!geminiReady && hasReadyProvider) {
                   setUploadError(
-                    'Live Web Search is currently unavailable for the active KRUTIX Tech model.',
+                    'Live Web Search is currently unavailable for the active AI model.',
                   );
                   return;
                 }
@@ -956,7 +956,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               title={
                 geminiReady || !hasReadyProvider
                   ? 'Ground answers with live Google Search & clickable source links'
-                  : 'Live Web Search is managed by KRUTIX Tech'
+                  : 'Live Web Search requires a search-capable model'
               }
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition hover:bg-white/8"
               style={

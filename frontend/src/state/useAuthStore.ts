@@ -8,10 +8,6 @@ const DEFAULT_AUTH_STATUS: KrutixAuthStatusResponse = {
   authenticated: false,
   user: null,
   sso_configured: false,
-  krutix_base_url: 'https://krutix-tech.vercel.app',
-  client_id: 'bhaiai-web',
-  authorize_endpoint: 'https://krutix-tech.vercel.app/sso/authorize',
-  register_portal_url: 'https://krutix-tech.vercel.app/register',
 };
 
 const processedCallbackCodes = new Set<string>();
@@ -51,8 +47,6 @@ interface AuthState {
   hydrateAuth: () => Promise<void>;
   beginKrutixAuth: (intent: 'login' | 'register') => Promise<void>;
   completeKrutixCallback: (searchParams: URLSearchParams) => Promise<KrutixUserItem | null>;
-  saveKrutixSecret: (clientSecret: string) => Promise<boolean>;
-  removeKrutixSecret: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -222,36 +216,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         authModalOpen: true,
       });
       return null;
-    }
-  },
-
-  saveKrutixSecret: async (clientSecret) => {
-    set({ authError: null });
-    try {
-      const res = await api.saveKrutixSecret(clientSecret.trim());
-      await get().hydrateAuth();
-      set({ authNotice: res.message });
-      return true;
-    } catch (err) {
-      set({
-        authError:
-          err instanceof Error ? err.message : 'Could not save KRUTIX SSO secret.',
-      });
-      return false;
-    }
-  },
-
-  removeKrutixSecret: async () => {
-    set({ authError: null });
-    try {
-      await api.deleteKrutixSecret();
-      await get().hydrateAuth();
-      set({ authNotice: 'Stored KRUTIX SSO secret removed.' });
-    } catch (err) {
-      set({
-        authError:
-          err instanceof Error ? err.message : 'Could not remove KRUTIX SSO secret.',
-      });
     }
   },
 

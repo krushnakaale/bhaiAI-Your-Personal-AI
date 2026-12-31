@@ -2,14 +2,11 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
-import {
-  DEFAULT_SETTINGS,
-  EMPTY_PROVIDERS_STATUS,
-  useSettingsStore,
-} from '@/state/useSettingsStore';
+import { DEFAULT_SETTINGS, EMPTY_PROVIDERS_STATUS, useSettingsStore } from '@/state/useSettingsStore';
 import { getActiveMessagePath, detectImageGenerationIntent, useAppStore } from '@/state/useAppStore';
 import { GUEST_LOGIN_PROMPT_DELAY_MS, useAuthStore } from '@/state/useAuthStore';
 import { useProjectStore } from '@/state/useProjectStore';
+import { api } from '@/services/api';
 import type { KrutixAuthStatusResponse, ProvidersStatusResponse, UsageStatsResponse } from '@/types/bhaiai';
 
 const READY_GEMINI_STATUS: ProvidersStatusResponse = {
@@ -112,10 +109,6 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
       authenticated: false,
       user: null,
       sso_configured: true,
-      krutix_base_url: 'https://krutix-tech.vercel.app',
-      client_id: 'bhaiai-web',
-      authorize_endpoint: 'https://krutix-tech.vercel.app/sso/authorize',
-      register_portal_url: 'https://krutix-tech.vercel.app/register',
     };
     let serverConversations: Array<{ id: string; updatedAt: string; [k: string]: unknown }> = [];
     const serverProjects: Array<{
@@ -527,6 +520,7 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
 
     act(() => {
       useSettingsStore.setState({
+        accountScope: 'guest',
         settings: structuredClone(DEFAULT_SETTINGS),
         providersStatus: READY_GEMINI_STATUS,
         usageStats: EMPTY_USAGE,
@@ -574,10 +568,6 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
           authenticated: false,
           user: null,
           sso_configured: true,
-          krutix_base_url: 'https://krutix-tech.vercel.app',
-          client_id: 'bhaiai-web',
-          authorize_endpoint: 'https://krutix-tech.vercel.app/sso/authorize',
-          register_portal_url: 'https://krutix-tech.vercel.app/register',
         },
         loading: false,
         authHydrated: false,
@@ -597,6 +587,12 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.endsWith('/api/auth/session')) {
+          return new Response(
+            JSON.stringify({ authenticated: false, user: null, sso_configured: true }),
+            { status: 200 },
+          );
+        }
         if (url.endsWith('/api/settings')) {
           return new Response(JSON.stringify(DEFAULT_SETTINGS), { status: 200 });
         }
@@ -606,7 +602,19 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
         if (url.endsWith('/api/usage')) {
           return new Response(JSON.stringify(EMPTY_USAGE), { status: 200 });
         }
-        return new Response('{}', { status: 404 });
+        if (url.endsWith('/api/providers/pollinations/status')) {
+          return new Response(
+            JSON.stringify({ configured: false, ok: false, saved: false, message: 'Standard', models: [] }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/api/memories')) {
+          return new Response(JSON.stringify({ memories: [], count: 0 }), { status: 200 });
+        }
+        if (url.endsWith('/api/conversations') || url.endsWith('/api/projects')) {
+          return new Response(JSON.stringify({ conversations: [], projects: [], count: 0 }), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
       }),
     );
 
@@ -619,13 +627,18 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     });
 
     render(<App />);
-    expect(
-      await screen.findByText(/AI service is managed by KRUTIX Tech and is currently unavailable\./i),
-    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(useSettingsStore.getState().backendOnline).toBe(true);
+      expect(useSettingsStore.getState().checkingProviders).toBe(false);
+      expect(
+        screen.getByText(/AI service is currently unavailable on this server\./i),
+      ).toBeInTheDocument();
+    });
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
 
     await userEvent.click(screen.getByRole('button', { name: /Model Status/i }));
-    expect(screen.getByText('KRUTIX Tech Cloud AI')).toBeInTheDocument();
+    expect(screen.getByText('Cloud AI Service')).toBeInTheDocument();
+    expect(screen.getByLabelText('Full model access')).toBeInTheDocument();
     expect(screen.queryByLabelText('Gemini API key')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Groq API key')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('OpenRouter API key')).not.toBeInTheDocument();
@@ -1050,10 +1063,6 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
                 last_login_at: '',
               },
               sso_configured: true,
-              krutix_base_url: 'https://krutix-tech.vercel.app',
-              client_id: 'bhaiai-web',
-              authorize_endpoint: 'https://krutix-tech.vercel.app/sso/authorize',
-              register_portal_url: 'https://krutix-tech.vercel.app/register',
             }),
             { status: 200 },
           );
@@ -1140,10 +1149,6 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
               authenticated: Boolean(activeUser),
               user: activeUser,
               sso_configured: true,
-              krutix_base_url: 'http://localhost:3000',
-              client_id: 'bhaiai-web',
-              authorize_endpoint: 'http://localhost:3000/sso/authorize',
-              register_portal_url: 'http://localhost:3000/register',
             }),
             { status: 200 },
           );
@@ -1155,10 +1160,6 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
               authenticated: false,
               user: null,
               sso_configured: true,
-              krutix_base_url: 'http://localhost:3000',
-              client_id: 'bhaiai-web',
-              authorize_endpoint: 'http://localhost:3000/sso/authorize',
-              register_portal_url: 'http://localhost:3000/register',
             }),
             { status: 200 },
           );
@@ -1223,5 +1224,214 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     });
     expect(window.localStorage.getItem('bhaiai.conversations.v1:user:usr_krushna')).toContain('Krushna Secret Chat');
     expect(window.localStorage.getItem('bhaiai.conversations.v1:guest')).toBe('[]');
+    expect(window.localStorage.getItem('bhaiai.settings.cache.v2:user:usr_krushna')).toContain('"theme_mode"');
+    expect(window.localStorage.getItem('bhaiai.settings.cache.v2:guest')).toContain('"theme_mode"');
+  });
+
+  it('includes credentials on uploadAttachment and streamChat fetch requests and drops dead operator helpers', async () => {
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ id: 'att_1', name: 'note.txt', mime_type: 'text/plain', size_bytes: 2, kind: 'text', url: '/api/uploads/att_1' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    await api.uploadAttachment(new Blob(['ok'], { type: 'text/plain' }), 'note.txt');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [, uploadInit] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(uploadInit.credentials).toBe('same-origin');
+
+    const streamBody = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('event: done\ndata: {"finish_reason":"stop"}\n\n'));
+        controller.close();
+      },
+    });
+    fetchSpy.mockResolvedValueOnce(new Response(streamBody, { status: 200 }));
+    await api.streamChat(
+      {
+        requestId: 'req_cred',
+        providerId: 'gemini',
+        modelId: 'gemini-3-flash-preview',
+        messages: [{ role: 'user', content: 'hi' }],
+      },
+      { onDelta: () => {}, onDone: () => {}, onError: () => {} },
+      new AbortController().signal,
+    );
+    const [, streamInit] = fetchSpy.mock.calls[1] as unknown as [string, RequestInit];
+    expect(streamInit.credentials).toBe('same-origin');
+
+    expect((api as Record<string, unknown>).saveKrutixSecret).toBeUndefined();
+    expect((api as Record<string, unknown>).deleteProviderKey).toBeUndefined();
+  });
+
+  it('opens the Media & File Library from sidebar, filters AI images vs files, and respects user isolation', async () => {
+    window.localStorage.setItem(
+      'bhaiai.conversations.v1:user:usr_krushna',
+      JSON.stringify([
+        {
+          id: 'conv_media_1',
+          title: 'Design Studio Chat',
+          createdAt: '2026-12-31T10:00:00.000Z',
+          updatedAt: '2026-12-31T10:05:00.000Z',
+          pinned: false,
+          archived: false,
+          temporary: false,
+          providerId: 'gemini',
+          modelId: 'gemini-3-flash-preview',
+          rootIds: ['m1'],
+          activeRootIndex: 0,
+          nodes: {
+            m1: {
+              id: 'm1',
+              parentId: null,
+              role: 'user',
+              content: 'Review spec PDF',
+              createdAt: '2026-12-31T10:01:00.000Z',
+              childrenIds: ['m2'],
+              activeChildIndex: 0,
+              attachments: [
+                {
+                  id: 'att_pdf_1',
+                  name: 'architecture-spec.pdf',
+                  mime_type: 'application/pdf',
+                  size_bytes: 2048,
+                  kind: 'pdf',
+                  url: '/api/uploads/att_pdf_1',
+                },
+              ],
+            },
+            m2: {
+              id: 'm2',
+              parentId: 'm1',
+              role: 'assistant',
+              content: 'Generated wallpaper',
+              createdAt: '2026-12-31T10:02:00.000Z',
+              childrenIds: [],
+              activeChildIndex: 0,
+              generationMode: 'image',
+              imagePrompt: 'Futuristic DIA neon skyline',
+              imageStyle: 'photorealistic',
+              imageDimensions: '1024x1024',
+              attachments: [
+                {
+                  id: 'att_img_1',
+                  name: 'skyline.png',
+                  mime_type: 'image/png',
+                  size_bytes: 4096,
+                  kind: 'image',
+                  url: '/api/uploads/att_img_1',
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'conv_archived_media',
+          title: 'Archived Assets',
+          createdAt: '2026-12-30T10:00:00.000Z',
+          updatedAt: '2026-12-30T10:00:00.000Z',
+          pinned: false,
+          archived: true,
+          temporary: false,
+          providerId: 'gemini',
+          modelId: 'gemini-3-flash-preview',
+          rootIds: ['ma1'],
+          activeRootIndex: 0,
+          nodes: {
+            ma1: {
+              id: 'ma1',
+              parentId: null,
+              role: 'user',
+              content: 'Old upload',
+              createdAt: '2026-12-30T10:00:00.000Z',
+              childrenIds: [],
+              activeChildIndex: 0,
+              attachments: [
+                {
+                  id: 'att_old_1',
+                  name: 'hidden-archived.txt',
+                  mime_type: 'text/plain',
+                  size_bytes: 120,
+                  kind: 'text',
+                  url: '/api/uploads/att_old_1',
+                },
+              ],
+            },
+          },
+        },
+      ]),
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/auth/session')) {
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              user: {
+                id: 'usr_krushna',
+                name: 'Krushna',
+                email: 'krushna@krutix-tech.example',
+                emailVerified: true,
+                joinedAt: '2026-12-29T17:00:00.000Z',
+                provider: 'google',
+              },
+              sso_configured: true,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/conversations/sync') || url.endsWith('/api/conversations')) {
+          const cached = JSON.parse(
+            window.localStorage.getItem('bhaiai.conversations.v1:user:usr_krushna') ?? '[]',
+          );
+          return new Response(JSON.stringify({ conversations: cached, count: cached.length }), { status: 200 });
+        }
+        if (url.endsWith('/api/settings')) {
+          return new Response(JSON.stringify(DEFAULT_SETTINGS), { status: 200 });
+        }
+        if (url.endsWith('/api/providers/status')) {
+          return new Response(JSON.stringify(READY_GEMINI_STATUS), { status: 200 });
+        }
+        if (url.endsWith('/api/usage')) {
+          return new Response(JSON.stringify(EMPTY_USAGE), { status: 200 });
+        }
+        if (url.endsWith('/api/pollinations/status')) {
+          return new Response(JSON.stringify({ configured: false, ok: false, saved: false, message: 'OK', models: [] }), { status: 200 });
+        }
+        if (url.includes('/api/memories') || url.endsWith('/api/projects')) {
+          return new Response(JSON.stringify({ memories: [], projects: [], count: 0 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByText('Design Studio Chat');
+    await user.click(screen.getByRole('button', { name: /Library/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Media & File Library' });
+    expect(within(dialog).getByText('All (2)')).toBeInTheDocument();
+    expect(within(dialog).getByText('AI Images (1)')).toBeInTheDocument();
+    expect(within(dialog).getByText('Files & Uploads (1)')).toBeInTheDocument();
+    expect(within(dialog).getByText('Futuristic DIA neon skyline')).toBeInTheDocument();
+    expect(within(dialog).getByText('architecture-spec.pdf')).toBeInTheDocument();
+    expect(within(dialog).queryByText('hidden-archived.txt')).not.toBeInTheDocument();
+
+    // Filter to AI Images only
+    await user.click(within(dialog).getByRole('button', { name: 'AI Images (1)' }));
+    expect(within(dialog).getByText('Futuristic DIA neon skyline')).toBeInTheDocument();
+    expect(within(dialog).queryByText('architecture-spec.pdf')).not.toBeInTheDocument();
+
+    // Open preview lightbox & close it
+    await user.click(within(dialog).getByAltText('Futuristic DIA neon skyline'));
+    expect(within(dialog).getByRole('button', { name: 'Close image preview' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Close image preview' }));
+
+    // Jump straight back into the source conversation
+    await user.click(within(dialog).getByRole('button', { name: 'Open chat' }));
+    expect(screen.queryByRole('dialog', { name: 'Media & File Library' })).not.toBeInTheDocument();
+    expect(await screen.findByText('Generated wallpaper')).toBeInTheDocument();
   });
 });

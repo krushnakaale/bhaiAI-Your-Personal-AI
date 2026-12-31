@@ -161,6 +161,11 @@ def _to_item(row: ProjectRecord) -> ProjectItem:
     )
 
 
+def _owner_folder_segment(owner_id: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_-]+", "_", (owner_id or "guest").strip())
+    return clean[:80] or "guest"
+
+
 class ProjectsRepository:
     """Manages authorized project folders and safe diff-gated file operations."""
 
@@ -193,6 +198,9 @@ class ProjectsRepository:
         if not clean_name:
             raise ProjectWorkspaceError("Project name cannot be empty.", 400)
 
+        owner_managed_base = (self._projects_base / _owner_folder_segment(owner_id)).resolve()
+        managed_root = self._projects_base.resolve()
+
         if payload.root_path and payload.root_path.strip():
             raw_root = payload.root_path.strip().strip('"').strip("'").strip()
             if not raw_root:
@@ -201,11 +209,20 @@ class ProjectsRepository:
                 target_root = Path(raw_root).expanduser().resolve()
             except OSError as exc:
                 raise ProjectWorkspaceError(f"Invalid folder path '{raw_root}': {exc}", 400) from exc
+            if target_root == managed_root or (
+                target_root.is_relative_to(managed_root)
+                and not target_root.is_relative_to(owner_managed_base)
+            ):
+                raise ProjectWorkspaceError(
+                    "Access to another user's managed workspace directory is forbidden.",
+                    403,
+                )
         else:
+            owner_managed_base.mkdir(parents=True, exist_ok=True)
             slug = _slugify(clean_name)
-            candidate = (self._projects_base / slug).resolve()
+            candidate = (owner_managed_base / slug).resolve()
             if candidate.exists():
-                candidate = (self._projects_base / f"{slug}-{uuid.uuid4().hex[:4]}").resolve()
+                candidate = (owner_managed_base / f"{slug}-{uuid.uuid4().hex[:4]}").resolve()
             target_root = candidate
 
         if target_root.exists() and not target_root.is_dir():

@@ -6,14 +6,17 @@ import json
 import threading
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db import SettingsRecord, UsageRecord
 from app.schemas.chat import ModelUsageSummary, UsageStatsResponse
 from app.schemas.settings import AboutMetadata, BhaiAISettings
 
-DEFAULT_PROFILE_KEY = "default"
+
+def _settings_key(owner_id: str) -> str:
+    clean = (owner_id or "guest").strip() or "guest"
+    return clean[:160]
 
 
 def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
@@ -47,27 +50,35 @@ def _sanitize_legacy_payload(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 class SettingsRepository:
-    """Thread-safe repository for settings and token usage records in SQLite."""
+    """Thread-safe repository for per-user settings and token usage records in SQLite."""
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
         self._lock = threading.RLock()
 
-    def get(self) -> BhaiAISettings:
+    def _find_record(self, session: Session, owner_id: str) -> SettingsRecord | None:
+        safe_owner = _settings_key(owner_id)
+        return session.scalar(
+            select(SettingsRecord).where(SettingsRecord.user_id == safe_owner)
+        )
+
+    def get(self, owner_id: str = "guest") -> BhaiAISettings:
+        safe_owner = _settings_key(owner_id)
         with self._lock:
             with self._session_factory() as session:
-                record = session.get(SettingsRecord, DEFAULT_PROFILE_KEY)
+                record = self._find_record(session, safe_owner)
                 if record is None:
                     defaults = BhaiAISettings()
-                    self._save(session, defaults)
+                    self._save(session, defaults, safe_owner)
                     return defaults
                 raw = _sanitize_legacy_payload(json.loads(record.payload_json))
                 return BhaiAISettings.model_validate(raw)
 
-    def patch(self, partial: dict[str, Any]) -> BhaiAISettings:
+    def patch(self, partial: dict[str, Any], owner_id: str = "guest") -> BhaiAISettings:
+        safe_owner = _settings_key(owner_id)
         with self._lock:
             with self._session_factory() as session:
-                record = session.get(SettingsRecord, DEFAULT_PROFILE_KEY)
+                record = self._find_record(session, safe_owner)
                 if record is None:
                     current = BhaiAISettings().model_dump()
                 else:
@@ -75,14 +86,15 @@ class SettingsRepository:
                 merged = _deep_merge(current, partial)
                 merged["about"] = AboutMetadata().model_dump()
                 validated = BhaiAISettings.model_validate(merged)
-                self._save(session, validated)
+                self._save(session, validated, safe_owner)
                 return validated
 
-    def reset(self) -> BhaiAISettings:
+    def reset(self, owner_id: str = "guest") -> BhaiAISettings:
+        safe_owner = _settings_key(owner_id)
         with self._lock:
             with self._session_factory() as session:
                 defaults = BhaiAISettings()
-                self._save(session, defaults)
+                self._save(session, defaults, safe_owner)
                 return defaults
 
     def record_usage(
@@ -94,11 +106,14 @@ class SettingsRepository:
         completion_tokens: int,
         total_tokens: int,
         status: str = "complete",
+        owner_id: str = "guest",
     ) -> None:
+        safe_owner = _settings_key(owner_id)
         with self._lock:
             with self._session_factory() as session:
                 session.add(
                     UsageRecord(
+                        user_id=safe_owner,
                         provider_id=provider_id,
                         model_id=model_id,
                         prompt_tokens=max(0, prompt_tokens),
@@ -109,7 +124,8 @@ class SettingsRepository:
                 )
                 session.commit()
 
-    def get_usage_stats(self, monthly_limit: int) -> UsageStatsResponse:
+    def get_usage_stats(self, monthly_limit: int, owner_id: str = "guest") -> UsageStatsResponse:
+        safe_owner = _settings_key(owner_id)
         with self._lock:
             with self._session_factory() as session:
                 rows = session.execute(
@@ -120,7 +136,9 @@ class SettingsRepository:
                         func.coalesce(func.sum(UsageRecord.prompt_tokens), 0),
                         func.coalesce(func.sum(UsageRecord.completion_tokens), 0),
                         func.coalesce(func.sum(UsageRecord.total_tokens), 0),
-                    ).group_by(UsageRecord.provider_id, UsageRecord.model_id)
+                    )
+                    .where(UsageRecord.user_id == safe_owner)
+                    .group_by(UsageRecord.provider_id, UsageRecord.model_id)
                 ).all()
 
         by_model = [
@@ -143,17 +161,28 @@ class SettingsRepository:
             by_model=by_model,
         )
 
-    def reset_usage_stats(self) -> None:
+    def reset_usage_stats(self, owner_id: str = "guest") -> None:
+        safe_owner = _settings_key(owner_id)
         with self._lock:
             with self._session_factory() as session:
-                session.query(UsageRecord).delete()
+                session.execute(
+                    delete(UsageRecord).where(UsageRecord.user_id == safe_owner)
+                )
                 session.commit()
 
-    def _save(self, session: Session, settings: BhaiAISettings) -> None:
+    def _save(self, session: Session, settings: BhaiAISettings, owner_id: str) -> None:
+        safe_owner = _settings_key(owner_id)
         payload_json = settings.model_dump_json()
-        existing = session.get(SettingsRecord, DEFAULT_PROFILE_KEY)
+        existing = self._find_record(session, safe_owner) or session.get(SettingsRecord, safe_owner)
         if existing is None:
-            session.add(SettingsRecord(key=DEFAULT_PROFILE_KEY, payload_json=payload_json))
+            session.add(
+                SettingsRecord(
+                    key=safe_owner,
+                    user_id=safe_owner,
+                    payload_json=payload_json,
+                )
+            )
         else:
+            existing.user_id = safe_owner
             existing.payload_json = payload_json
         session.commit()

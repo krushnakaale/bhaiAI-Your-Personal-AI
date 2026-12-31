@@ -13,6 +13,20 @@ from app.db import ConversationRecord
 from app.schemas.chat import ConversationPayload
 
 
+def _extract_attachment_ids(conv: ConversationPayload) -> set[str]:
+    ids: set[str] = set()
+    for node in conv.nodes.values():
+        if not isinstance(node, dict):
+            continue
+        attachments = node.get("attachments")
+        if not isinstance(attachments, list):
+            continue
+        for att in attachments:
+            if isinstance(att, dict) and isinstance(att.get("id"), str):
+                ids.add(att["id"])
+    return ids
+
+
 class ConversationsRepository:
     """Thread-safe SQLite repository for non-temporary conversations."""
 
@@ -107,6 +121,24 @@ class ConversationsRepository:
                 if changed:
                     session.commit()
                 return self._query_all(session, owner_id)
+
+    def list_referenced_attachment_ids(self, owner_id: str = "guest") -> set[str]:
+        with self._lock:
+            with self._session_factory() as session:
+                items = self._query_all(session, owner_id)
+        referenced: set[str] = set()
+        for conv in items:
+            referenced.update(_extract_attachment_ids(conv))
+        return referenced
+
+    def get_attachment_ids(self, conversation_id: str, owner_id: str = "guest") -> set[str]:
+        with self._lock:
+            with self._session_factory() as session:
+                existing = session.get(ConversationRecord, conversation_id)
+                if existing is None or existing.user_id != owner_id:
+                    return set()
+                parsed = self._to_payload(existing)
+                return _extract_attachment_ids(parsed) if parsed else set()
 
     def delete(self, conversation_id: str, owner_id: str = "guest") -> bool:
         with self._lock:

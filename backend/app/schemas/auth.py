@@ -22,10 +22,6 @@ class KrutixAuthStatusResponse(BaseModel):
     authenticated: bool
     user: KrutixUserItem | None = None
     sso_configured: bool
-    krutix_base_url: str
-    client_id: str
-    authorize_endpoint: str
-    register_portal_url: str
 
 
 class KrutixAuthorizeUrlResponse(BaseModel):
@@ -35,7 +31,7 @@ class KrutixAuthorizeUrlResponse(BaseModel):
 
 
 class KrutixCallbackRequest(BaseModel):
-    code: str = Field(min_length=4, max_length=512)
+    code: str = Field(min_length=10, max_length=512)
     redirect_uri: str = Field(min_length=10, max_length=500)
 
 

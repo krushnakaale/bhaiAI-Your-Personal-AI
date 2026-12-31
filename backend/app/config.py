@@ -139,3 +139,13 @@ def get_access_token() -> str | None:
     """Optional API passcode required via X-BhaiAI-Token header when deployed publicly."""
     val = os.environ.get("BHAIAI_ACCESS_TOKEN", "").strip()
     return val or None
+
+
+def is_cross_origin_cookies_enabled() -> bool:
+    """Return True only when frontend and backend are explicitly deployed on separate HTTPS origins."""
+    return _get_config_value("BHAIAI_CROSS_ORIGIN_COOKIES", "false").lower() == "true"
+
+
+def is_auth_required_for_uploads() -> bool:
+    """Optional flag requiring an authenticated SSO session for all file uploads."""
+    return _get_config_value("BHAIAI_REQUIRE_AUTH_FOR_UPLOADS", "false").lower() == "true"

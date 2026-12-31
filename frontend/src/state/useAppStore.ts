@@ -217,7 +217,7 @@ function syncChatUrl(
   }
 }
 
-export type ActiveDrawer = null | 'search' | 'settings' | 'share' | 'info';
+export type ActiveDrawer = null | 'search' | 'library' | 'settings' | 'share' | 'info';
 
 let activeAbortController: AbortController | null = null;
 let activeRequestId: string | null = null;

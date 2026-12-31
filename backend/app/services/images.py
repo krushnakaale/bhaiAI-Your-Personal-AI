@@ -533,7 +533,7 @@ async def _generate_via_pollinations(
     content_type = resp.headers.get("content-type", "")
     if resp.status_code in (401, 403):
         raise ImageGenerationError(
-            "Pollinations Studio rejected the stored API key. Re-verify or remove it in Settings -> AI Models.",
+            "Pollinations Studio rejected the configured API key on the server.",
             status_code=401,
         )
 
@@ -547,7 +547,7 @@ async def _generate_via_pollinations(
         except Exception:
             pass
         raise ImageGenerationError(
-            f"{detail} Add a free Pollinations API key (enter.pollinations.ai) in Settings -> AI Models for HD images without Classic cooldowns.",
+            f"{detail} Try again shortly or switch to another image model.",
             status_code=429,
         )
 
@@ -624,7 +624,7 @@ async def generate_image_asset(
         and not settings.ai_models.allow_paid_models
     ):
         raise ImageGenerationError(
-            f"Model '{requested_model_id}' requires paid tier approval in Settings -> AI Models.",
+            f"Model '{requested_model_id}' requires 'Full model access' in Settings -> AI Models.",
             status_code=400,
         )
 

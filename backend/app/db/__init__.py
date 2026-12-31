@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text, create_engine, text
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -17,11 +17,12 @@ class Base(DeclarativeBase):
 
 
 class SettingsRecord(Base):
-    """Persisted JSON settings profile stored in SQLite."""
+    """Persisted JSON settings profile stored in SQLite, scoped per user."""
 
     __tablename__ = "settings"
 
-    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(160), default="guest", nullable=False, index=True)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -32,11 +33,15 @@ class SettingsRecord(Base):
 
 
 class UsageRecord(Base):
-    """Persisted per-request token usage log stored in SQLite."""
+    """Persisted per-request token usage log stored in SQLite, scoped per user."""
 
     __tablename__ = "usage_logs"
+    __table_args__ = (
+        Index("ix_usage_logs_user_created", "user_id", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(160), default="guest", nullable=False, index=True)
     provider_id: Mapped[str] = mapped_column(String(32), nullable=False)
     model_id: Mapped[str] = mapped_column(String(128), nullable=False)
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -54,6 +59,9 @@ class ConversationRecord(Base):
     """Persisted non-temporary conversation tree stored in SQLite."""
 
     __tablename__ = "conversations"
+    __table_args__ = (
+        Index("ix_conversations_user_updated", "user_id", "updated_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(160), default="guest", nullable=False, index=True)
@@ -70,6 +78,9 @@ class MemoryRecord(Base):
     """Persisted personal memory entry stored in SQLite."""
 
     __tablename__ = "memories"
+    __table_args__ = (
+        Index("ix_memories_user_updated", "user_id", "updated_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(160), default="guest", nullable=False, index=True)
@@ -84,6 +95,9 @@ class ProjectRecord(Base):
     """Registered authorized local project workspace stored in SQLite."""
 
     __tablename__ = "projects"
+    __table_args__ = (
+        Index("ix_projects_user_updated", "user_id", "updated_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(160), default="guest", nullable=False, index=True)
@@ -95,7 +109,7 @@ class ProjectRecord(Base):
 
 
 class KrutixUserRecord(Base):
-    """Persisted KRUTIX Tech authenticated user profile stored in SQLite."""
+    """Persisted external SSO authenticated user profile stored in SQLite."""
 
     __tablename__ = "krutix_users"
 
@@ -109,9 +123,12 @@ class KrutixUserRecord(Base):
 
 
 class UserSessionRecord(Base):
-    """Hashed HTTP session tokens bound exclusively to verified KRUTIX Tech users."""
+    """Hashed local Bhai AI session tokens bound strictly to verified users."""
 
     __tablename__ = "user_sessions"
+    __table_args__ = (
+        Index("ix_user_sessions_expires", "expires_at"),
+    )
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
@@ -119,10 +136,11 @@ class UserSessionRecord(Base):
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
-def _ensure_owner_columns(engine: Engine) -> None:
-    """Safely migrate legacy tables without user_id so pre-auth rows remain isolated."""
+def ensure_schema_migrations(engine: Engine) -> None:
+    """Safely migrate legacy tables without user_id so pre-isolation rows stay in 'legacy'."""
+    owned_tables = ("conversations", "memories", "projects", "settings", "usage_logs")
     with engine.begin() as conn:
-        for table in ("conversations", "memories", "projects"):
+        for table in owned_tables:
             cols = {
                 row[1]
                 for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
@@ -137,9 +155,44 @@ def _ensure_owner_columns(engine: Engine) -> None:
                 text(f"CREATE INDEX IF NOT EXISTS ix_{table}_user_id ON {table}(user_id)")
             )
 
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_conversations_user_updated "
+                "ON conversations(user_id, updated_at)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_memories_user_updated "
+                "ON memories(user_id, updated_at)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_projects_user_updated "
+                "ON projects(user_id, updated_at)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_usage_logs_user_created "
+                "ON usage_logs(user_id, created_at)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_user_sessions_expires "
+                "ON user_sessions(expires_at)"
+            )
+        )
+
+
+def _ensure_owner_columns(engine: Engine) -> None:
+    ensure_schema_migrations(engine)
+
 
 def create_db_session_factory(db_path: Path | None = None) -> sessionmaker[Session]:
-    """Create a SQLAlchemy engine and ensure schema tables exist."""
+    """Create a SQLAlchemy engine and run idempotent migrations safely."""
     target = db_path or get_db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(
@@ -148,5 +201,5 @@ def create_db_session_factory(db_path: Path | None = None) -> sessionmaker[Sessi
         future=True,
     )
     Base.metadata.create_all(bind=engine)
-    _ensure_owner_columns(engine)
+    ensure_schema_migrations(engine)
     return sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)

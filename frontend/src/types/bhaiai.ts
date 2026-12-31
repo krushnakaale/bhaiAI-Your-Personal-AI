@@ -188,15 +188,6 @@ export interface ProvidersStatusResponse {
   has_ready_provider: boolean;
 }
 
-export interface VerifyProviderKeyResponse {
-  ok: boolean;
-  saved: boolean;
-  message: string;
-  models: LiveModelItem[];
-}
-
-export type VerifyGeminiKeyResponse = VerifyProviderKeyResponse;
-
 export interface ModelUsageSummary {
   provider_id: string;
   model_id: string;
@@ -328,10 +319,6 @@ export interface KrutixAuthStatusResponse {
   authenticated: boolean;
   user: KrutixUserItem | null;
   sso_configured: boolean;
-  krutix_base_url: string;
-  client_id: string;
-  authorize_endpoint: string;
-  register_portal_url: string;
 }
 
 export type DeepPartial<T> = {

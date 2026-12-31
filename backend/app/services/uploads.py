@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
-from typing import Literal
+from typing import Iterable, Literal
 import uuid
 
 AttachmentKind = Literal["image", "pdf", "audio", "text"]
@@ -225,6 +226,7 @@ class UploadStore:
                     "size_bytes": record.size_bytes,
                     "kind": record.kind,
                     "owner_id": record.owner_id,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
                 },
                 indent=2,
             ),
@@ -232,19 +234,27 @@ class UploadStore:
         )
         return record
 
+    def _safe_paths(self, attachment_id: str) -> tuple[Path, Path]:
+        clean_id = self._validate_id(attachment_id)
+        root = self._dir.resolve()
+        meta_path = (root / f"{clean_id}.meta.json").resolve()
+        bin_path = (root / f"{clean_id}.bin").resolve()
+        if not meta_path.is_relative_to(root) or not bin_path.is_relative_to(root):
+            raise UploadValidationError("Invalid attachment path.", 400)
+        return meta_path, bin_path
+
     def get(
         self,
         attachment_id: str,
         *,
         owner_id: str | None = None,
     ) -> tuple[AttachmentRecord, bytes] | None:
-        clean_id = self._validate_id(attachment_id)
-        meta_path = self._dir / f"{clean_id}.meta.json"
-        bin_path = self._dir / f"{clean_id}.bin"
+        meta_path, bin_path = self._safe_paths(attachment_id)
         if not meta_path.exists() or not bin_path.exists():
             return None
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        record_owner = str(meta.get("owner_id") or "guest")
+        # Unattributed legacy files must NEVER default to "guest"
+        record_owner = str(meta.get("owner_id") or "legacy")
         if owner_id is not None and record_owner != owner_id:
             raise UploadValidationError(
                 "You do not have permission to access this attachment.",
@@ -283,22 +293,61 @@ class UploadStore:
 
     def delete(self, attachment_id: str, *, owner_id: str | None = None) -> bool:
         try:
-            clean_id = self._validate_id(attachment_id)
+            meta_path, bin_path = self._safe_paths(attachment_id)
         except UploadValidationError:
             return False
-        if owner_id is not None:
-            meta_path = self._dir / f"{clean_id}.meta.json"
-            if meta_path.exists():
-                try:
-                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                    if str(meta.get("owner_id") or "guest") != owner_id:
-                        return False
-                except Exception:
-                    return False
+        if not meta_path.exists() and not bin_path.exists():
+            return False
+        if owner_id is not None and meta_path.exists():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                record_owner = str(meta.get("owner_id") or "legacy")
+            except Exception as exc:
+                raise UploadValidationError(
+                    "Unable to verify attachment ownership.",
+                    403,
+                ) from exc
+            if record_owner != owner_id:
+                raise UploadValidationError(
+                    "You do not have permission to delete this attachment.",
+                    403,
+                )
         deleted = False
-        for suffix in (".bin", ".meta.json"):
-            target = self._dir / f"{clean_id}{suffix}"
+        for target in (bin_path, meta_path):
             if target.exists():
                 target.unlink()
                 deleted = True
         return deleted
+
+    def cleanup_unreferenced_for_owner(
+        self,
+        candidate_ids: Iterable[str],
+        referenced_ids: set[str],
+        *,
+        owner_id: str,
+    ) -> int:
+        """Delete orphaned attachments belonging strictly to owner_id that are no longer referenced."""
+        if not owner_id or owner_id == "legacy":
+            return 0
+        removed = 0
+        for raw_id in set(candidate_ids):
+            if not raw_id or raw_id in referenced_ids:
+                continue
+            try:
+                meta_path, bin_path = self._safe_paths(raw_id)
+            except UploadValidationError:
+                continue
+            if not meta_path.exists():
+                continue
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                record_owner = str(meta.get("owner_id") or "legacy")
+            except Exception:
+                continue
+            if record_owner != owner_id:
+                continue
+            for target in (bin_path, meta_path):
+                if target.exists():
+                    target.unlink()
+            removed += 1
+        return removed

@@ -24,7 +24,6 @@ import type {
   TokenUsage,
   ToneStyle,
   UsageStatsResponse,
-  VerifyProviderKeyResponse,
   WebSourceItem,
 } from '@/types/bhaiai';
 
@@ -32,6 +31,10 @@ const BACKEND_ORIGIN = (
   (import.meta.env.VITE_API_BASE as string | undefined) || ''
 ).replace(/\/+$/, '');
 const API_BASE = BACKEND_ORIGIN ? `${BACKEND_ORIGIN}/api` : '/api';
+
+export function getCredentialsMode(): RequestCredentials {
+  return BACKEND_ORIGIN ? 'include' : 'same-origin';
+}
 
 export function resolveBackendUrl(pathOrUrl: string): string {
   if (!pathOrUrl) return pathOrUrl;
@@ -51,7 +54,7 @@ function authHeaders(): Record<string, string> {
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
-    credentials: BACKEND_ORIGIN ? 'include' : 'same-origin',
+    credentials: getCredentialsMode(),
     headers: {
       'Content-Type': 'application/json',
       ...authHeaders(),
@@ -122,20 +125,6 @@ export const api = {
     }),
   logoutAuthSession: () =>
     requestJson<KrutixAuthStatusResponse>('/auth/logout', { method: 'POST' }),
-  saveKrutixSecret: (clientSecret: string) =>
-    requestJson<{
-      ok: boolean;
-      saved: boolean;
-      sso_configured: boolean;
-      message: string;
-    }>('/auth/krutix/secret', {
-      method: 'POST',
-      body: JSON.stringify({ client_secret: clientSecret }),
-    }),
-  deleteKrutixSecret: () =>
-    requestJson<{ removed: boolean; sso_configured: boolean }>('/auth/krutix/secret', {
-      method: 'DELETE',
-    }),
   getSettings: () => requestJson<BhaiAISettings>('/settings', { cache: 'no-store' }),
   patchSettings: (patch: DeepPartial<BhaiAISettings>) =>
     requestJson<BhaiAISettings>('/settings', {
@@ -269,57 +258,9 @@ export const api = {
   getProvidersStatus: () =>
     requestJson<ProvidersStatusResponse>('/providers/status', { cache: 'no-store' }),
 
-  verifyProviderKey: (providerId: ProviderId, apiKey: string, save = true) =>
-    requestJson<VerifyProviderKeyResponse>(`/providers/${providerId}/verify`, {
-      method: 'POST',
-      body: JSON.stringify({ api_key: apiKey, save }),
-    }),
-
-  testSavedProvider: (providerId: ProviderId) =>
-    requestJson<VerifyProviderKeyResponse>(`/providers/${providerId}/test`, {
-      method: 'POST',
-    }),
-
-  deleteProviderKey: (providerId: ProviderId) =>
-    requestJson<{ removed: boolean }>(`/providers/${providerId}/key`, {
-      method: 'DELETE',
-    }),
-
-  verifyGeminiKey: (apiKey: string, save = true) =>
-    requestJson<VerifyProviderKeyResponse>('/providers/gemini/verify', {
-      method: 'POST',
-      body: JSON.stringify({ api_key: apiKey, save }),
-    }),
-
-  testSavedGemini: () =>
-    requestJson<VerifyProviderKeyResponse>('/providers/gemini/test', {
-      method: 'POST',
-    }),
-
-  deleteGeminiKey: () =>
-    requestJson<{ removed: boolean }>('/providers/gemini/key', {
-      method: 'DELETE',
-    }),
-
   getPollinationsStatus: () =>
     requestJson<PollinationsStatusResponse>('/providers/pollinations/status', {
       cache: 'no-store',
-    }),
-
-  verifyPollinationsKey: (apiKey: string, save = true) =>
-    requestJson<PollinationsStatusResponse>('/providers/pollinations/verify', {
-      method: 'POST',
-      body: JSON.stringify({ api_key: apiKey, save }),
-    }),
-
-  testSavedPollinations: () =>
-    requestJson<PollinationsStatusResponse>('/providers/pollinations/test', {
-      method: 'POST',
-    }),
-
-  deletePollinationsKey: () =>
-    requestJson<{ removed: boolean }>('/providers/pollinations/key', {
-      method: 'DELETE',
     }),
 
   uploadAttachment: async (file: Blob, filename?: string): Promise<ChatAttachment> => {
@@ -329,6 +270,7 @@ export const api = {
       `${API_BASE}/uploads?filename=${encodeURIComponent(resolvedName)}`,
       {
         method: 'POST',
+        credentials: getCredentialsMode(),
         headers: {
           'Content-Type': file.type || 'application/octet-stream',
           ...authHeaders(),
@@ -402,6 +344,7 @@ export const api = {
   ): Promise<void> => {
     const response = await fetch(`${API_BASE}/chat/stream`, {
       method: 'POST',
+      credentials: getCredentialsMode(),
       headers: {
         'Content-Type': 'application/json',
         ...authHeaders(),

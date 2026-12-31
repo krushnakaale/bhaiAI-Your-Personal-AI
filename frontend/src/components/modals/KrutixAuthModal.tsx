@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
-  ExternalLink,
   Loader2,
   LogIn,
   ShieldCheck,
@@ -196,37 +195,20 @@ export const KrutixAuthModal: React.FC<KrutixAuthModalProps> = ({
               <span>Continue with KRUTIX Tech Account</span>
             </button>
           ) : (
-            <div className="space-y-2">
-              <button
-                type="button"
-                disabled={redirectingIntent !== null || !status.sso_configured}
-                onClick={() => void onBeginAuth('register')}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[var(--dia-radius-card)] py-2.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
-                style={{ background: 'var(--dia-gradient-cta)' }}
-              >
-                {redirectingIntent === 'register' ? (
-                  <Loader2 size={15} className="animate-spin" />
-                ) : (
-                  <UserPlus size={15} />
-                )}
-                <span>Create KRUTIX Tech Account &amp; Sign In</span>
-              </button>
-              {status.sso_configured && (
-                <a
-                  href={status.register_portal_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex w-full items-center justify-center gap-1.5 rounded-[var(--dia-radius-control)] border py-2 text-[11px] transition hover:bg-white/5"
-                  style={{
-                    borderColor: 'var(--dia-border-subtle)',
-                    color: 'var(--dia-text-muted)',
-                  }}
-                >
-                  <ExternalLink size={12} />
-                  <span>Open KRUTIX Registration Portal directly</span>
-                </a>
+            <button
+              type="button"
+              disabled={redirectingIntent !== null || !status.sso_configured}
+              onClick={() => void onBeginAuth('register')}
+              className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[var(--dia-radius-card)] py-2.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+              style={{ background: 'var(--dia-gradient-cta)' }}
+            >
+              {redirectingIntent === 'register' ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <UserPlus size={15} />
               )}
-            </div>
+              <span>Create KRUTIX Tech Account &amp; Sign In</span>
+            </button>
           )}
 
           <div

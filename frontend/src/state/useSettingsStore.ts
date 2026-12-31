@@ -125,6 +125,7 @@ export function applyDiaThemeToDocument(settings: BhaiAISettings): void {
 }
 
 interface SettingsState {
+  accountScope: string;
   settings: BhaiAISettings;
   providersStatus: ProvidersStatusResponse;
   pollinationsStatus: PollinationsStatusResponse;
@@ -134,6 +135,7 @@ interface SettingsState {
   backendOnline: boolean;
   syncError: string | null;
   loading: boolean;
+  setSettingsScope: (scope: string) => void;
   hydrate: () => Promise<void>;
   refreshProviders: () => Promise<ProvidersStatusResponse>;
   refreshPollinations: () => Promise<PollinationsStatusResponse>;
@@ -158,10 +160,15 @@ interface SettingsState {
 
 const LOCAL_PREF_KEY = 'bhaiai.settings.cache.v2';
 
-function loadCachedSettings(): BhaiAISettings {
+function getScopedPrefKey(scope = 'guest'): string {
+  const safe = (scope || 'guest').trim() || 'guest';
+  return `${LOCAL_PREF_KEY}:${safe}`;
+}
+
+function loadCachedSettings(scope = 'guest'): BhaiAISettings {
   if (typeof window === 'undefined') return DEFAULT_SETTINGS;
   try {
-    const raw = window.localStorage.getItem(LOCAL_PREF_KEY);
+    const raw = window.localStorage.getItem(getScopedPrefKey(scope));
     if (!raw) return DEFAULT_SETTINGS;
     return mergeSettings(DEFAULT_SETTINGS, JSON.parse(raw) as DeepPartial<BhaiAISettings>);
   } catch {
@@ -169,10 +176,11 @@ function loadCachedSettings(): BhaiAISettings {
   }
 }
 
-function saveCachedSettings(settings: BhaiAISettings): void {
+function saveCachedSettings(settings: BhaiAISettings, scopeOverride?: string): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LOCAL_PREF_KEY, JSON.stringify(settings));
+    const scope = scopeOverride ?? useSettingsStore.getState().accountScope;
+    window.localStorage.setItem(getScopedPrefKey(scope), JSON.stringify(settings));
   } catch {
     /* ignore */
   }
@@ -182,7 +190,8 @@ let latestUpdateSeq = 0;
 let latestMemorySeq = 0;
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
-  settings: loadCachedSettings(),
+  accountScope: 'guest',
+  settings: loadCachedSettings('guest'),
   providersStatus: EMPTY_PROVIDERS_STATUS,
   pollinationsStatus: EMPTY_POLLINATIONS_STATUS,
   usageStats: null,
@@ -192,7 +201,23 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   syncError: null,
   loading: false,
 
+  setSettingsScope: (scope) => {
+    const safeScope = (scope || 'guest').trim() || 'guest';
+    latestUpdateSeq += 1;
+    latestMemorySeq += 1;
+    const cached = loadCachedSettings(safeScope);
+    applyDiaThemeToDocument(cached);
+    set({
+      accountScope: safeScope,
+      settings: cached,
+      usageStats: null,
+      memories: [],
+      syncError: null,
+    });
+  },
+
   hydrate: async () => {
+    const requestedScope = get().accountScope;
     set({ loading: true, checkingProviders: true, syncError: null });
     applyDiaThemeToDocument(get().settings);
     try {
@@ -204,8 +229,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           api.getPollinationsStatus().catch(() => EMPTY_POLLINATIONS_STATUS),
           api.listMemories().catch(() => ({ memories: [], count: 0 })),
         ]);
+      if (get().accountScope !== requestedScope) {
+        return;
+      }
       applyDiaThemeToDocument(remoteSettings);
-      saveCachedSettings(remoteSettings);
+      saveCachedSettings(remoteSettings, requestedScope);
       set({
         settings: remoteSettings,
         providersStatus,
@@ -217,11 +245,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         loading: false,
       });
     } catch (err) {
+      if (get().accountScope !== requestedScope) {
+        return;
+      }
       set({
         backendOnline: false,
         checkingProviders: false,
         loading: false,
-        syncError: err instanceof Error ? err.message : 'Local backend unreachable',
+        syncError: err instanceof Error ? err.message : 'Service unreachable',
       });
     }
   },

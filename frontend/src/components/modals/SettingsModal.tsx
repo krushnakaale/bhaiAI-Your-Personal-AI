@@ -501,8 +501,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {section === 'ai_models' && (
               <div className="space-y-5">
                 <Group
-                  title="KRUTIX Tech Cloud AI"
-                  hint="AI providers, credentials, and image engines are managed centrally by KRUTIX Tech."
+                  title="Cloud AI Service"
+                  hint="AI providers, model routing, and image engines are configured on the server."
                 >
                   <Row
                     label="Available cloud engines"
@@ -1293,7 +1293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </Row>
                 <Row label="Platform">
                   <span className="text-xs" style={{ color: 'var(--dia-text-muted)' }}>
-                    KRUTIX Tech Cloud AI
+                    Cloud AI Platform
                   </span>
                 </Row>
               </Group>

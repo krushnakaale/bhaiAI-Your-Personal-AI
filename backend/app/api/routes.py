@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 import hmac
 import json
+import logging
 import os
 from typing import Any
 import uuid
@@ -13,7 +14,14 @@ import uuid
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from app.config import APP_NAME, APP_VERSION, DEVELOPER, TAGLINE
+from app.config import (
+    APP_NAME,
+    APP_VERSION,
+    DEVELOPER,
+    TAGLINE,
+    is_auth_required_for_uploads,
+    is_cross_origin_cookies_enabled,
+)
 from app.schemas.auth import (
     AuthIntent,
     KrutixAuthStatusResponse,
@@ -135,31 +143,55 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "local"
 
 
+security_logger = logging.getLogger("bhaiai.security")
+
+
+def _is_https_request(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return proto == "https"
+
+
+def _session_cookie_kwargs(request: Request) -> dict[str, Any]:
+    if is_cross_origin_cookies_enabled():
+        return {"httponly": True, "samesite": "none", "secure": True, "path": "/"}
+    return {
+        "httponly": True,
+        "samesite": "lax",
+        "secure": _is_https_request(request),
+        "path": "/",
+    }
+
+
 def _require_operator(request: Request) -> None:
-    """Restrict credential & SSO secret mutation endpoints to KRUTIX Tech operators."""
+    """Restrict credential & SSO secret mutation endpoints to operators."""
     expected = os.environ.get("BHAIAI_OPERATOR_SECRET", "").strip()
     if expected:
         provided = request.headers.get("x-operator-secret", "").strip()
         if provided and hmac.compare_digest(provided, expected):
             return
+        security_logger.warning("operator_denied_invalid_secret path=%s", request.url.path)
         raise HTTPException(
             status_code=403,
-            detail="Credential management is restricted to KRUTIX Tech administrators.",
+            detail="Credential management is restricted to server administrators.",
         )
 
     allow_flag = os.environ.get("BHAIAI_ALLOW_UI_CREDENTIAL_MANAGEMENT", "").strip().lower()
     if allow_flag == "true":
         return
     if allow_flag == "false":
+        security_logger.warning("operator_denied_disabled path=%s", request.url.path)
         raise HTTPException(
             status_code=403,
-            detail="Credential management is restricted to KRUTIX Tech administrators.",
+            detail="Credential management is restricted to server administrators.",
         )
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return
+    security_logger.warning("operator_denied_default path=%s", request.url.path)
     raise HTTPException(
         status_code=403,
-        detail="Credential management is restricted to KRUTIX Tech administrators.",
+        detail="Credential management is restricted to server administrators.",
     )
 
 
@@ -197,14 +229,19 @@ def get_krutix_authorize_url(
         _rate_limiter(request).check_and_consume(f"url:{_client_ip(request)}")
     except KrutixAuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    status = _krutix_auth(request).build_status(user=None, credentials=_creds(request))
+    auth_repo = _krutix_auth(request)
+    status = auth_repo.build_status(user=None, credentials=_creds(request))
     if not status.sso_configured:
         raise HTTPException(
             status_code=503,
-            detail="KRUTIX Tech Single Sign-On is currently unavailable. Please contact KRUTIX Tech support.",
+            detail="Single Sign-On authentication is currently unavailable on this server.",
         )
     try:
-        url = build_authorize_url(redirect_uri=redirect_uri, state=state, intent=intent)
+        url = auth_repo.adapter.build_authorize_url(
+            redirect_uri=redirect_uri,
+            state=state,
+            intent=intent,
+        )
     except KrutixAuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return KrutixAuthorizeUrlResponse(authorize_url=url, intent=intent, state=state)
@@ -226,16 +263,15 @@ async def exchange_krutix_callback(
             http_client=request.app.state.http_client,
         )
     except KrutixAuthError as exc:
+        security_logger.warning("sso_callback_failed code=%s status=%s", exc.code, exc.status_code)
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
+    cookie_kwargs = _session_cookie_kwargs(request)
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=session_token,
         max_age=14 * 86400,
-        httponly=True,
-        samesite="lax",
-        secure=request.url.scheme == "https",
-        path="/",
+        **cookie_kwargs,
     )
     return auth_repo.build_status(user=user, credentials=_creds(request))
 
@@ -244,7 +280,14 @@ async def exchange_krutix_callback(
 def logout_krutix_session(request: Request, response: Response) -> KrutixAuthStatusResponse:
     auth_repo = _krutix_auth(request)
     auth_repo.revoke_session(request.cookies.get(SESSION_COOKIE_NAME))
-    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    cookie_kwargs = _session_cookie_kwargs(request)
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path=cookie_kwargs["path"],
+        samesite=cookie_kwargs["samesite"],
+        secure=cookie_kwargs["secure"],
+        httponly=cookie_kwargs["httponly"],
+    )
     return auth_repo.build_status(user=None, credentials=_creds(request))
 
 
@@ -280,7 +323,7 @@ def delete_krutix_secret(request: Request) -> dict[str, Any]:
 
 @router.get("/settings", response_model=BhaiAISettings)
 def get_settings(request: Request) -> BhaiAISettings:
-    return _repo(request).get()
+    return _repo(request).get(owner_id=_owner_id(request))
 
 
 @router.patch("/settings", response_model=BhaiAISettings)
@@ -289,19 +332,19 @@ def patch_settings(
     payload: dict[str, Any] = Body(...),
 ) -> BhaiAISettings:
     try:
-        return _repo(request).patch(payload)
+        return _repo(request).patch(payload, owner_id=_owner_id(request))
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/settings/reset", response_model=BhaiAISettings)
 def reset_settings(request: Request) -> BhaiAISettings:
-    return _repo(request).reset()
+    return _repo(request).reset(owner_id=_owner_id(request))
 
 
 @router.get("/settings/export")
 def export_settings(request: Request) -> JSONResponse:
-    settings = _repo(request).get()
+    settings = _repo(request).get(owner_id=_owner_id(request))
     return JSONResponse(
         content=settings.model_dump(),
         headers={"Content-Disposition": 'attachment; filename="bhaiai-settings.json"'},
@@ -310,17 +353,19 @@ def export_settings(request: Request) -> JSONResponse:
 
 @router.get("/usage", response_model=UsageStatsResponse)
 def get_usage(request: Request) -> UsageStatsResponse:
+    owner_id = _owner_id(request)
     repo = _repo(request)
-    settings = repo.get()
-    return repo.get_usage_stats(settings.ai_models.monthly_token_limit)
+    settings = repo.get(owner_id=owner_id)
+    return repo.get_usage_stats(settings.ai_models.monthly_token_limit, owner_id=owner_id)
 
 
 @router.post("/usage/reset", response_model=UsageStatsResponse)
 def reset_usage(request: Request) -> UsageStatsResponse:
+    owner_id = _owner_id(request)
     repo = _repo(request)
-    repo.reset_usage_stats()
-    settings = repo.get()
-    return repo.get_usage_stats(settings.ai_models.monthly_token_limit)
+    repo.reset_usage_stats(owner_id=owner_id)
+    settings = repo.get(owner_id=owner_id)
+    return repo.get_usage_stats(settings.ai_models.monthly_token_limit, owner_id=owner_id)
 
 
 @router.get("/conversations", response_model=ConversationsListResponse)
@@ -359,13 +404,32 @@ def save_conversation(
 
 @router.delete("/conversations/{conversation_id}")
 def delete_conversation_record(request: Request, conversation_id: str) -> dict[str, bool]:
-    deleted = _conversations(request).delete(conversation_id, owner_id=_owner_id(request))
+    owner_id = _owner_id(request)
+    convs = _conversations(request)
+    candidate_ids = convs.get_attachment_ids(conversation_id, owner_id=owner_id)
+    deleted = convs.delete(conversation_id, owner_id=owner_id)
+    if deleted and candidate_ids:
+        remaining_ids = convs.list_referenced_attachment_ids(owner_id=owner_id)
+        _uploads(request).cleanup_unreferenced_for_owner(
+            candidate_ids,
+            remaining_ids,
+            owner_id=owner_id,
+        )
     return {"deleted": deleted}
 
 
 @router.delete("/conversations")
 def clear_conversations(request: Request) -> dict[str, int]:
-    deleted_count = _conversations(request).clear_all(owner_id=_owner_id(request))
+    owner_id = _owner_id(request)
+    convs = _conversations(request)
+    candidate_ids = convs.list_referenced_attachment_ids(owner_id=owner_id)
+    deleted_count = convs.clear_all(owner_id=owner_id)
+    if deleted_count > 0 and candidate_ids:
+        _uploads(request).cleanup_unreferenced_for_owner(
+            candidate_ids,
+            set(),
+            owner_id=owner_id,
+        )
     return {"deleted_count": deleted_count}
 
 
@@ -530,8 +594,9 @@ def download_project_archive(request: Request, project_id: str) -> Response:
 
 @router.get("/providers/status", response_model=ProvidersStatusResponse)
 async def providers_status(request: Request) -> ProvidersStatusResponse:
+    owner_id = _owner_id(request)
     repo = _repo(request)
-    settings = repo.get()
+    settings = repo.get(owner_id=owner_id)
     status_resp = await get_live_providers_status(
         settings,
         _creds(request),
@@ -545,7 +610,8 @@ async def providers_status(request: Request) -> ProvidersStatusResponse:
                     "default_provider": selectable[0].provider_id,
                     "default_model": selectable[0].id,
                 }
-            }
+            },
+            owner_id=owner_id,
         )
     return status_resp
 
@@ -626,8 +692,9 @@ async def verify_provider(
     payload: VerifyProviderKeyRequest,
 ) -> VerifyProviderKeyResponse:
     _require_operator(request)
+    owner_id = _owner_id(request)
     repo = _repo(request)
-    settings = repo.get()
+    settings = repo.get(owner_id=owner_id)
     status_item, models = await probe_provider(
         provider_id,
         payload.api_key.strip(),
@@ -659,7 +726,8 @@ async def verify_provider(
                         "default_provider": provider_id,
                         "default_model": selectable[0].id,
                     }
-                }
+                },
+                owner_id=owner_id,
             )
 
     return VerifyProviderKeyResponse(
@@ -685,7 +753,7 @@ async def test_saved_provider(
             message=f"No saved {label} key found. Paste and save a key first.",
             models=[],
         )
-    settings = _repo(request).get()
+    settings = _repo(request).get(owner_id=_owner_id(request))
     status_item, models = await probe_provider(
         provider_id,
         api_key,
@@ -717,9 +785,14 @@ async def upload_attachment(
     request: Request,
     filename: str = Query(default="attachment", min_length=1, max_length=200),
 ) -> AttachmentItem:
+    owner_id = _owner_id(request)
+    if is_auth_required_for_uploads() and owner_id == "guest":
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required to upload private attachments.",
+        )
     raw_bytes = await request.body()
     content_type = request.headers.get("content-type", "")
-    owner_id = _owner_id(request)
     try:
         record = _uploads(request).save(
             filename=filename,
@@ -745,6 +818,8 @@ def get_attachment(request: Request, attachment_id: str) -> Response:
     try:
         loaded = _uploads(request).get(attachment_id, owner_id=owner_id)
     except UploadValidationError as exc:
+        if exc.status_code == 403:
+            security_logger.warning("attachment_forbidden attachment_id=%s owner_id=%s", attachment_id, owner_id)
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     if not loaded:
         raise HTTPException(status_code=404, detail="Attachment not found.")
@@ -754,17 +829,21 @@ def get_attachment(request: Request, attachment_id: str) -> Response:
         content=raw_bytes,
         media_type=record.mime_type,
         headers={
-            "Cache-Control": "private, max-age=86400",
+            "Cache-Control": "private, no-store",
             "Content-Disposition": f'inline; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
         },
     )
 
 
 @router.delete("/uploads/{attachment_id}")
 def delete_attachment(request: Request, attachment_id: str) -> dict[str, bool]:
+    owner_id = _owner_id(request)
     try:
-        deleted = _uploads(request).delete(attachment_id, owner_id=_owner_id(request))
+        deleted = _uploads(request).delete(attachment_id, owner_id=owner_id)
     except UploadValidationError as exc:
+        if exc.status_code == 403:
+            security_logger.warning("attachment_delete_forbidden attachment_id=%s owner_id=%s", attachment_id, owner_id)
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return {"deleted": deleted}
 
@@ -774,11 +853,11 @@ async def generate_image(
     request: Request,
     payload: ImageGenerateRequest,
 ) -> ImageGenerateResponse:
+    owner_id = _owner_id(request)
     repo = _repo(request)
-    settings = repo.get()
+    settings = repo.get(owner_id=owner_id)
     api_key = _creds(request).get_secret("gemini")
     pollinations_key = _creds(request).get_secret("pollinations")
-    owner_id = _owner_id(request)
     try:
         result = await generate_image_asset(
             prompt=payload.prompt,
@@ -810,6 +889,7 @@ async def generate_image(
             completion_tokens=int(result.usage.get("completion_tokens") or 0),
             total_tokens=int(result.usage.get("total_tokens") or 0),
             status="complete",
+            owner_id=owner_id,
         )
     return result
 
@@ -822,8 +902,9 @@ def cancel_chat(request: Request, request_id: str) -> dict[str, Any]:
 
 @router.post("/chat/stream")
 async def chat_stream(request: Request, payload: ChatStreamRequest) -> StreamingResponse:
+    owner_id = _owner_id(request)
     repo = _repo(request)
-    settings = repo.get()
+    settings = repo.get(owner_id=owner_id)
     credentials = _creds(request)
     registry = _streams(request)
 
@@ -850,7 +931,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "Live Web Search requires Google Gemini API key access managed by KRUTIX Tech "
+                    "Live Web Search requires an active Google Gemini API key configuration on the server "
                     "(or turn off Web Search)."
                 ),
             )
@@ -878,10 +959,9 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
         label = _PROVIDER_DISPLAY_NAMES.get(provider_id, provider_id)
         raise HTTPException(
             status_code=400,
-            detail=f"{label} service is not active yet. Please contact KRUTIX Tech support.",
+            detail=f"{label} AI service is not configured on this server.",
         )
 
-    owner_id = _owner_id(request)
     upload_store = _uploads(request)
     for msg in payload.messages:
         for att_id in msg.attachment_ids:
@@ -990,6 +1070,7 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
                         completion_tokens=int(usage.get("completion_tokens") or 0),
                         total_tokens=int(usage.get("total_tokens") or 0),
                         status=str(data.get("finish_reason") or "complete"),
+                        owner_id=owner_id,
                     )
         except asyncio.CancelledError:
             cancel_event.set()
