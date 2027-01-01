@@ -1434,4 +1434,151 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     expect(screen.queryByRole('dialog', { name: 'Media & File Library' })).not.toBeInTheDocument();
     expect(await screen.findByText('Generated wallpaper')).toBeInTheDocument();
   });
+
+  it('supports in-chat Find navigation, Search Chats Active/Archived tabs, HTML export, and word stats', async () => {
+    window.localStorage.setItem(
+      'bhaiai.conversations.v1:user:usr_krushna',
+      JSON.stringify([
+        {
+          id: 'conv_active_find',
+          title: 'Architecture Review',
+          createdAt: '2026-12-31T10:00:00.000Z',
+          updatedAt: '2026-12-31T10:05:00.000Z',
+          pinned: false,
+          archived: false,
+          temporary: false,
+          providerId: 'gemini',
+          modelId: 'gemini-3-flash-preview',
+          rootIds: ['n1'],
+          activeRootIndex: 0,
+          nodes: {
+            n1: {
+              id: 'n1',
+              parentId: null,
+              role: 'user',
+              content: 'Explain FastAPI middleware pipeline',
+              createdAt: '2026-12-31T10:01:00.000Z',
+              childrenIds: ['n2'],
+              activeChildIndex: 0,
+            },
+            n2: {
+              id: 'n2',
+              parentId: 'n1',
+              role: 'assistant',
+              content: 'FastAPI processes requests through ASGI middleware cleanly.',
+              createdAt: '2026-12-31T10:02:00.000Z',
+              childrenIds: [],
+              activeChildIndex: 0,
+            },
+          },
+        },
+        {
+          id: 'conv_arch_find',
+          title: 'Archived Legacy Notes',
+          createdAt: '2026-12-29T10:00:00.000Z',
+          updatedAt: '2026-12-29T10:00:00.000Z',
+          pinned: false,
+          archived: true,
+          temporary: false,
+          providerId: 'gemini',
+          modelId: 'gemini-3-flash-preview',
+          rootIds: ['a1'],
+          activeRootIndex: 0,
+          nodes: {
+            a1: {
+              id: 'a1',
+              parentId: null,
+              role: 'user',
+              content: 'Old milestone recap',
+              createdAt: '2026-12-29T10:00:00.000Z',
+              childrenIds: [],
+              activeChildIndex: 0,
+            },
+          },
+        },
+      ]),
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/auth/session')) {
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              user: {
+                id: 'usr_krushna',
+                name: 'Krushna',
+                email: 'krushna@krutix-tech.example',
+                emailVerified: true,
+                joinedAt: '2026-12-29T17:00:00.000Z',
+                provider: 'google',
+              },
+              sso_configured: true,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/conversations/sync') || url.endsWith('/api/conversations')) {
+          const cached = JSON.parse(
+            window.localStorage.getItem('bhaiai.conversations.v1:user:usr_krushna') ?? '[]',
+          );
+          return new Response(JSON.stringify({ conversations: cached, count: cached.length }), { status: 200 });
+        }
+        if (url.endsWith('/api/settings')) {
+          return new Response(JSON.stringify(DEFAULT_SETTINGS), { status: 200 });
+        }
+        if (url.endsWith('/api/providers/status')) {
+          return new Response(JSON.stringify(READY_GEMINI_STATUS), { status: 200 });
+        }
+        if (url.endsWith('/api/usage')) {
+          return new Response(JSON.stringify(EMPTY_USAGE), { status: 200 });
+        }
+        if (url.endsWith('/api/pollinations/status')) {
+          return new Response(JSON.stringify({ configured: false, ok: false, saved: false, message: 'OK', models: [] }), { status: 200 });
+        }
+        if (url.includes('/api/memories') || url.endsWith('/api/projects')) {
+          return new Response(JSON.stringify({ memories: [], projects: [], count: 0 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByText('Architecture Review'));
+
+    // 1. In-Chat Find bar
+    await user.click(screen.getByRole('button', { name: 'Find in conversation' }));
+    const findInput = screen.getByRole('textbox', { name: 'Search current conversation' });
+    await user.type(findInput, 'FastAPI');
+    expect(screen.getByText('1/2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next match' }));
+    expect(screen.getByText('2/2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close find bar' }));
+
+    // 2. Export Conversation HTML report button
+    await user.click(screen.getByRole('button', { name: 'Share conversation' }));
+    const exportDialog = await screen.findByRole('dialog', { name: 'Export Conversation' });
+    expect(within(exportDialog).getByRole('button', { name: /Download \.html/i })).toBeInTheDocument();
+    await user.click(within(exportDialog).getByRole('button', { name: /Close Export Conversation/i }));
+
+    // 3. Conversation Info word count & timestamps
+    await user.click(screen.getByRole('button', { name: 'Conversation information' }));
+    const infoDialog = await screen.findByRole('dialog', { name: 'Conversation Information' });
+    expect(within(infoDialog).getByText('Words (Active Path)')).toBeInTheDocument();
+    await user.click(within(infoDialog).getByRole('button', { name: /Close Conversation Information/i }));
+
+    // 4. Search Chats Active / Archived tabs + Restore
+    await user.click(screen.getByRole('button', { name: /Search Chats/i }));
+    const searchDialog = await screen.findByRole('dialog', { name: 'Search Chats' });
+    expect(within(searchDialog).getByRole('button', { name: 'Active (1)' })).toBeInTheDocument();
+    expect(within(searchDialog).getByRole('button', { name: 'Archived (1)' })).toBeInTheDocument();
+    await user.click(within(searchDialog).getByRole('button', { name: 'Archived (1)' }));
+    expect(within(searchDialog).getByText('Archived Legacy Notes')).toBeInTheDocument();
+    await user.click(within(searchDialog).getByRole('button', { name: /Restore/i }));
+    expect(within(searchDialog).getByRole('button', { name: 'Active (2)' })).toBeInTheDocument();
+  });
 });

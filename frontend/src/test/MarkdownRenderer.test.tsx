@@ -64,4 +64,22 @@ describe('MarkdownRenderer', () => {
     expect(screen.queryByRole('link', { name: 'Data XSS' })).not.toBeInTheDocument();
     expect(screen.getByText('Data XSS')).toBeInTheDocument();
   });
+
+  it('provides snippet download and sandboxed live preview for HTML/SVG code blocks', async () => {
+    const htmlSample = [
+      '```html',
+      '<div class="card"><h1>Hello DIA</h1></div>',
+      '```',
+    ].join('\n');
+
+    render(<MarkdownRenderer content={htmlSample} />);
+
+    expect(screen.getByRole('button', { name: /download code snippet/i })).toBeInTheDocument();
+    const previewBtn = screen.getByRole('button', { name: /preview/i });
+    await userEvent.click(previewBtn);
+
+    const frame = screen.getByTitle('Sandboxed snippet preview');
+    expect(frame).toHaveAttribute('sandbox', '');
+    expect(frame.getAttribute('srcdoc')).toContain('Hello DIA');
+  });
 });

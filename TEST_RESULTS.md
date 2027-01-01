@@ -7,7 +7,7 @@ All tests and builds below were executed directly after the final code modificat
 ## 1. Backend Verification (`pytest`)
 
 - **Command:** `Set-Location e:\bhaiAI\backend; .\.venv\Scripts\python.exe -m pytest -v`
-- **Result:** **21 passed, 0 failed, 0 skipped** (`24.04s`)
+- **Result:** **21 passed, 0 failed, 0 skipped** (`21.43s`)
 - **Suites Covered:**
   - `tests/test_api.py` (9 tests):
     - Health endpoint redaction check
@@ -43,8 +43,8 @@ All tests and builds below were executed directly after the final code modificat
   3. `Set-Location e:\bhaiAI\frontend; npm run build` (`tsc -b && vite build`)
 - **Results:**
   - **ESLint:** **Passed (`0` errors, `0` warnings)**
-  - **Vitest:** **3 test files passed, 19 tests passed, 0 failed, 0 skipped** (`15.43s`; uses mocked `fetch` and jsdom)
+  - **Vitest:** **3 test files passed, 21 tests passed, 0 failed, 0 skipped** (`17.88s`; uses mocked `fetch` and jsdom)
     - `src/components/chat/textExport.test.ts` (2 tests)
-    - `src/test/MarkdownRenderer.test.tsx` (2 tests: Markdown/GFM/KaTeX/Code/SVG Chart + XSS `javascript:`/`data:` link neutralization)
-    - `src/test/App.test.tsx` (15 tests: unconfigured vendor-neutral state + hidden key forms, Gemini streaming/regenerate/branching, uploads + voice search, image studio generation + intent detection, clarity styles, Gemini->Groq conversation switching, Personal Memory CRUD + TTS, Project Workspace diff preview/apply, persistent `/c/<id>` routing, Web Search grounding citations, KRUTIX guest + SSO callback flow, 2.5-min guest auto-prompt, clean sidebar profile card + Settings profile Sign out + per-user `localStorage` chat & settings isolation, `uploadAttachment` & `streamChat` `credentials` verification + absence of dead operator helpers, Media & File Library filtering & per-user scoping)
+    - `src/test/MarkdownRenderer.test.tsx` (3 tests: Markdown/GFM/KaTeX/Code/SVG Chart, XSS `javascript:`/`data:` link neutralization, snippet download + sandboxed HTML/SVG preview)
+    - `src/test/App.test.tsx` (16 tests: unconfigured vendor-neutral state + hidden key forms, Gemini streaming/regenerate/branching, uploads + voice search, image studio generation + intent detection, clarity styles, Gemini->Groq conversation switching, Personal Memory CRUD + TTS, Project Workspace diff preview/apply, persistent `/c/<id>` routing, Web Search grounding citations, KRUTIX guest + SSO callback flow, 2.5-min guest auto-prompt, clean sidebar profile card + Settings profile Sign out + per-user `localStorage` chat & settings isolation, `uploadAttachment` & `streamChat` `credentials` verification + absence of dead operator helpers, Media & File Library filtering & per-user scoping, in-chat Find navigation + Search Chats Active/Archived tabs + HTML export + conversation word stats)
   - **TypeScript + Vite Production Build (`tsc -b && vite build`):** **Passed (`2184` modules transformed cleanly; `dist/` generated)**

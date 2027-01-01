@@ -109,7 +109,7 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
   onUnarchiveConversation,
 }) => {
   const [query, setQuery] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
+  const [searchFilter, setSearchFilter] = useState<'active' | 'archived' | 'all'>('active');
   const [copiedShare, setCopiedShare] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'ai-images' | 'files'>('all');
   const [libraryQuery, setLibraryQuery] = useState('');
@@ -182,10 +182,23 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
     });
   }, [libraryFilter, libraryItems, libraryQuery]);
 
+  const activeChatCount = useMemo(
+    () => conversations.filter((c) => !c.archived).length,
+    [conversations],
+  );
+  const archivedChatCount = useMemo(
+    () => conversations.filter((c) => c.archived).length,
+    [conversations],
+  );
+
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
     return conversations
-      .filter((c) => (showArchived ? c.archived : !c.archived))
+      .filter((c) => {
+        if (searchFilter === 'active') return !c.archived;
+        if (searchFilter === 'archived') return c.archived;
+        return true;
+      })
       .filter((c) => {
         if (!q) return true;
         if (c.title.toLowerCase().includes(q)) return true;
@@ -196,7 +209,7 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
         );
       })
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  }, [conversations, query, showArchived]);
+  }, [conversations, query, searchFilter]);
 
   if (drawer === 'search') {
     return (
@@ -245,18 +258,32 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
                 {searchVoice.isListening ? <MicOff size={16} /> : <Mic size={16} />}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setShowArchived((s) => !s)}
-              className="cursor-pointer rounded-[var(--dia-radius-card)] border px-3 py-2.5 text-xs transition"
-              style={{
-                borderColor: showArchived ? 'var(--dia-accent-border)' : 'var(--dia-border)',
-                background: showArchived ? 'var(--dia-accent-soft)' : 'var(--dia-bg-surface)',
-                color: showArchived ? 'var(--dia-accent-text)' : 'var(--dia-text-secondary)',
-              }}
-            >
-              {showArchived ? 'Showing Archived' : 'Active Chats'}
-            </button>
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  ['active', `Active (${activeChatCount})`],
+                  ['archived', `Archived (${archivedChatCount})`],
+                  ['all', `All (${conversations.length})`],
+                ] as const
+              ).map(([tabId, label]) => {
+                const selected = searchFilter === tabId;
+                return (
+                  <button
+                    key={tabId}
+                    type="button"
+                    onClick={() => setSearchFilter(tabId)}
+                    className="cursor-pointer rounded-[var(--dia-radius-pill)] border px-2.5 py-2 text-xs transition"
+                    style={{
+                      borderColor: selected ? 'var(--dia-accent)' : 'var(--dia-border)',
+                      background: selected ? 'var(--dia-accent-soft)' : 'var(--dia-bg-surface)',
+                      color: selected ? 'var(--dia-accent-text)' : 'var(--dia-text-secondary)',
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {searchVoice.error && (
@@ -265,7 +292,7 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
 
           {searchResults.length === 0 ? (
             <p className="py-8 text-center text-sm" style={{ color: 'var(--dia-text-muted)' }}>
-              No matching {showArchived ? 'archived ' : ''}conversations found.
+              No matching {searchFilter === 'archived' ? 'archived ' : ''}conversations found.
             </p>
           ) : (
             <div className="space-y-2">
@@ -562,6 +589,55 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
         ].join('\n\n')
       : '';
 
+    const escapeHtml = (value: string) =>
+      value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const htmlReportExport = activeConversation
+      ? `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(activeConversation.title)} — bhaiAI Export</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 32px auto; padding: 0 20px; color: #0f172a; line-height: 1.6; }
+  header { border-bottom: 2px solid #e2e8f0; padding-bottom: 14px; margin-bottom: 24px; }
+  h1 { margin: 0 0 6px; font-size: 22px; }
+  .meta { color: #475569; font-size: 12px; font-family: monospace; }
+  .msg { margin-bottom: 20px; padding: 14px 16px; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; }
+  .msg.assistant { background: #ffffff; }
+  .role { font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; color: #0369a1; }
+  .body { white-space: pre-wrap; margin: 0; font-size: 14px; }
+  .sources { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #cbd5e1; font-size: 12px; }
+  @media print { body { margin: 12mm; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>${escapeHtml(activeConversation.title)}</h1>
+  <div class="meta">Model: ${escapeHtml(activeConversation.providerId)}/${escapeHtml(activeConversation.modelId)} · Exported ${escapeHtml(new Date().toISOString())}</div>
+</header>
+${activeMessages
+  .map((m) => {
+    const safeSources = (m.sources ?? []).filter((s) => /^https?:\/\//i.test(s.url));
+    const sourcesHtml =
+      safeSources.length > 0
+        ? `<div class="sources"><strong>Sources:</strong><ul>${safeSources
+            .map((s) => `<li><a href="${escapeHtml(s.url)}">${escapeHtml(s.title || s.url)}</a></li>`)
+            .join('')}</ul></div>`
+        : '';
+    return `<article class="msg ${m.role === 'assistant' ? 'assistant' : 'user'}"><div class="role">${
+      m.role === 'user' ? 'User' : 'bhaiAI'
+    }</div><pre class="body">${escapeHtml(m.content)}</pre>${sourcesHtml}</article>`;
+  })
+  .join('\n')}
+</body>
+</html>`
+      : '';
+
     const downloadBlob = (content: string, filename: string, mime: string) => {
       const url = URL.createObjectURL(new Blob([content], { type: mime }));
       const a = document.createElement('a');
@@ -613,6 +689,21 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
               type="button"
               onClick={() =>
                 downloadBlob(
+                  htmlReportExport,
+                  `${activeConversation.id}.html`,
+                  'text/html;charset=utf-8',
+                )
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-card)] border px-3.5 py-2 text-xs"
+              style={{ borderColor: 'var(--dia-border)', background: 'var(--dia-bg-surface)' }}
+            >
+              <Download size={14} /> Download .html
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                downloadBlob(
                   textExport(activeConversation.title, activeMessages),
                   `${activeConversation.id}.txt`,
                   'text/plain;charset=utf-8',
@@ -644,6 +735,15 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
     );
   }
 
+  const totalWords = activeMessages.reduce((acc, m) => {
+    const trimmed = m.content.trim();
+    return acc + (trimmed ? trimmed.split(/\s+/).length : 0);
+  }, 0);
+  const totalAttachments = activeMessages.reduce(
+    (acc, m) => acc + (m.attachments?.length ?? 0),
+    0,
+  );
+
   return (
     <ModalShell
       title="Conversation Information"
@@ -669,6 +769,10 @@ export const FeatureDrawers: React.FC<FeatureDrawersProps> = ({
               ['Model', activeConversation.modelId || 'Unselected'],
               ['Visible Messages', String(activeMessages.length)],
               ['Total Tree Nodes', String(Object.keys(activeConversation.nodes).length)],
+              ['Words (Active Path)', String(totalWords)],
+              ['Attachments', String(totalAttachments)],
+              ['Created', new Date(activeConversation.createdAt).toLocaleString()],
+              ['Last Updated', new Date(activeConversation.updatedAt).toLocaleString()],
               ['Temporary Chat', activeConversation.temporary ? 'Yes' : 'No'],
               ['Pinned', activeConversation.pinned ? 'Yes' : 'No'],
             ].map(([label, value]) => (
