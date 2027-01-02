@@ -48,6 +48,7 @@ interface AuthState {
   beginKrutixAuth: (intent: 'login' | 'register') => Promise<void>;
   completeKrutixCallback: (searchParams: URLSearchParams) => Promise<KrutixUserItem | null>;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -231,6 +232,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch (err) {
       set({
         authError: err instanceof Error ? err.message : 'Sign-out failed.',
+      });
+    }
+  },
+
+  logoutAll: async () => {
+    set({ authError: null });
+    try {
+      const nextStatus = await api.logoutAllAuthSessions();
+      set({
+        status: nextStatus,
+        guestPromptShown: false,
+        authNotice: 'Signed out from all devices cleanly (Guest mode active).',
+      });
+    } catch (err) {
+      set({
+        authError: err instanceof Error ? err.message : 'Sign-out everywhere failed.',
       });
     }
   },

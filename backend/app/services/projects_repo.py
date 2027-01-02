@@ -48,8 +48,18 @@ _BLOCKED_FILENAMES = frozenset(
         "credentials.dpapi.json",
         "credentials.local.json",
         "bhaiai.db",
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        ".git-credentials",
+        "id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ed25519",
     }
 )
+
+_BLOCKED_EXTENSIONS = frozenset({".pem", ".key", ".p12", ".pfx", ".keystore"})
 
 _STARTER_TEMPLATES: dict[str, dict[str, str]] = {
     "python-fastapi": {
@@ -121,6 +131,8 @@ def _is_blocked_name(part: str) -> bool:
         return True
     if lower.startswith(".env.") and lower != ".env.example":
         return True
+    if any(lower.endswith(ext) for ext in _BLOCKED_EXTENSIONS):
+        return True
     return False
 
 
@@ -142,6 +154,15 @@ def _resolve_safe_project_path(root: Path, rel_path: str) -> tuple[str, Path]:
             )
 
     root_resolved = root.resolve()
+    curr = root_resolved
+    for part in pure.parts:
+        curr = curr / part
+        if curr.is_symlink():
+            raise ProjectWorkspaceError(
+                f"Symlink segment '{part}' is blocked inside project workspace.",
+                403,
+            )
+
     target = (root_resolved / Path(*pure.parts)).resolve()
     if not target.is_relative_to(root_resolved) or target == root_resolved:
         raise ProjectWorkspaceError(f"Path '{rel_path}' escapes project root.", 403)

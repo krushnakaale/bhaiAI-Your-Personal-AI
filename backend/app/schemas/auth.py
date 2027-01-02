@@ -44,3 +44,16 @@ class KrutixSecretResponse(BaseModel):
     saved: bool
     sso_configured: bool
     message: str
+
+
+class KrutixSessionEntry(BaseModel):
+    session_id: str
+    created_at: str
+    expires_at: str
+    current: bool = False
+
+
+class KrutixSessionsSummaryResponse(BaseModel):
+    active_count: int
+    revoked_count: int = 0
+    sessions: list[KrutixSessionEntry]

@@ -774,3 +774,181 @@ def test_invalid_identity_expired_session_cross_origin_cookies_and_legacy_migrat
             assert wild.headers.get("access-control-allow-credentials") != "true"
     finally:
         server.shutdown()
+
+
+def test_multi_session_revocation_stream_ownership_upload_magic_and_headers(
+    tmp_path: Path, monkeypatch
+) -> None:
+    mock_state = _MockKrutixState()
+    mock_state.valid_codes = {
+        "code_alpha_device1",
+        "code_alpha_device2",
+        "code_alpha_device3",
+        "code_other_device1",
+    }
+    mock_state.code_users = {
+        "code_other_device1": {
+            "id": "usr_other_99",
+            "name": "Other User",
+            "email": "other@krutix-tech.example",
+            "emailVerified": True,
+            "joinedAt": "2026-12-30T10:00:00.000Z",
+            "provider": "google",
+        }
+    }
+    server, port = _start_mock_krutix_server(mock_state)
+    monkeypatch.setenv("KRUTIX_BASE_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("KRUTIX_CLIENT_ID", "bhaiai-web")
+    monkeypatch.setenv("KRUTIX_CLIENT_SECRET", mock_state.expected_secret)
+
+    try:
+        app = create_app(data_dir=tmp_path)
+        with (
+            TestClient(app) as client_a,
+            TestClient(app) as client_b,
+            TestClient(app) as other_client,
+            TestClient(app) as guest_client,
+        ):
+            # 1) Unauthenticated access to session management is rejected (401)
+            assert guest_client.get("/api/auth/sessions").status_code == 401
+            assert guest_client.post("/api/auth/sessions/revoke-others").status_code == 401
+
+            # 2) Multi-device sign in & selective / global revocation isolation
+            assert (
+                client_a.post(
+                    "/api/auth/krutix/callback",
+                    json={"code": "code_alpha_device1", "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback"},
+                ).status_code
+                == 200
+            )
+            assert (
+                client_b.post(
+                    "/api/auth/krutix/callback",
+                    json={"code": "code_alpha_device2", "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback"},
+                ).status_code
+                == 200
+            )
+            assert (
+                other_client.post(
+                    "/api/auth/krutix/callback",
+                    json={"code": "code_other_device1", "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback"},
+                ).status_code
+                == 200
+            )
+
+            sess_res = client_a.get("/api/auth/sessions")
+            assert sess_res.status_code == 200
+            sess_body = sess_res.json()
+            assert sess_body["active_count"] == 2
+            assert any(item["current"] is True for item in sess_body["sessions"])
+            assert "token_hash" not in json.dumps(sess_body)
+
+            rev_others = client_a.post("/api/auth/sessions/revoke-others")
+            assert rev_others.status_code == 200
+            assert rev_others.json()["revoked_count"] == 1
+            assert rev_others.json()["active_count"] == 1
+            assert client_a.get("/api/auth/session").json()["authenticated"] is True
+            assert client_b.get("/api/auth/session").json()["authenticated"] is False
+            assert other_client.get("/api/auth/session").json()["authenticated"] is True
+
+            # Sign in client_b again and verify logout-all wipes both of Krushna's sessions only
+            assert (
+                client_b.post(
+                    "/api/auth/krutix/callback",
+                    json={"code": "code_alpha_device3", "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback"},
+                ).status_code
+                == 200
+            )
+            logout_all = client_a.post("/api/auth/logout-all")
+            assert logout_all.status_code == 200
+            assert logout_all.json()["authenticated"] is False
+            assert client_b.get("/api/auth/session").json()["authenticated"] is False
+            assert other_client.get("/api/auth/session").json()["authenticated"] is True
+
+            # 3) Cross-owner stream cancellation blocked (403) while owner cancel succeeds
+            evt = app.state.active_streams.register("req_other_owned", owner_id="user:usr_other_99")
+            try:
+                assert guest_client.post("/api/chat/cancel/req_other_owned").status_code == 403
+                assert not evt.is_set()
+                owner_cancel = other_client.post("/api/chat/cancel/req_other_owned")
+                assert owner_cancel.status_code == 200
+                assert owner_cancel.json()["cancelled"] is True
+                assert evt.is_set()
+            finally:
+                app.state.active_streams.unregister("req_other_owned")
+
+            # 4) Upload image magic-byte validation rejects spoofed payload & accepts valid GIF89a
+            spoofed = other_client.post(
+                "/api/uploads",
+                params={"filename": "avatar.png"},
+                content=b"<script>alert(1)</script>",
+                headers={"Content-Type": "image/png"},
+            )
+            assert spoofed.status_code == 415
+
+            valid_gif = other_client.post(
+                "/api/uploads",
+                params={"filename": "badge.gif"},
+                content=b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;",
+                headers={"Content-Type": "image/gif"},
+            )
+            assert valid_gif.status_code == 200
+
+            # 5) Workspace private key extensions blocked (403)
+            proj_dir = tmp_path / "sec_proj"
+            proj_dir.mkdir(parents=True, exist_ok=True)
+            (proj_dir / "main.py").write_text("print('ok')\n", encoding="utf-8")
+            (proj_dir / "private.pem").write_text("SECRET_KEY", encoding="utf-8")
+            proj_item = other_client.post(
+                "/api/projects",
+                json={"name": "SecProj", "root_path": str(proj_dir)},
+            ).json()
+            assert (
+                other_client.get(
+                    f"/api/projects/{proj_item['id']}/file",
+                    params={"path": "private.pem"},
+                ).status_code
+                == 403
+            )
+            assert (
+                other_client.get(
+                    f"/api/projects/{proj_item['id']}/file",
+                    params={"path": "id_ed25519"},
+                ).status_code
+                == 403
+            )
+
+            # 6) Security headers applied even on CSRF 403 early rejection + Retry-After on 429
+            csrf_rej = guest_client.post(
+                "/api/usage/reset",
+                headers={"Origin": "https://attacker.example"},
+            )
+            assert csrf_rej.status_code == 403
+            assert csrf_rej.headers.get("x-content-type-options") == "nosniff"
+            assert csrf_rej.headers.get("x-frame-options") == "DENY"
+            assert csrf_rej.headers.get("cross-origin-opener-policy") == "same-origin-allow-popups"
+            assert csrf_rej.headers.get("cache-control") == "private, no-store"
+
+            app.state.auth_rate_limiter._max_requests = 1
+            app.state.auth_rate_limiter._buckets.clear()
+            assert (
+                guest_client.get(
+                    "/api/auth/krutix/url",
+                    params={
+                        "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback",
+                        "state": "state_rate_header_1",
+                    },
+                ).status_code
+                == 200
+            )
+            limited = guest_client.get(
+                "/api/auth/krutix/url",
+                params={
+                    "redirect_uri": "http://127.0.0.1:5173/auth/krutix/callback",
+                    "state": "state_rate_header_2",
+                },
+            )
+            assert limited.status_code == 429
+            assert limited.headers.get("retry-after") == "60"
+    finally:
+        server.shutdown()

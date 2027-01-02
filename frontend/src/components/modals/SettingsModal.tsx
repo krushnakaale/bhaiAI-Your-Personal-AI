@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { api } from '@/services/api';
 import {
   Activity,
   Brain,
@@ -27,6 +28,7 @@ import type {
   BhaiAISettings,
   DeepPartial,
   DiaAtmosphere,
+  KrutixSessionEntry,
   KrutixUserItem,
   MemoryCategory,
   MemoryItem,
@@ -51,6 +53,7 @@ interface SettingsModalProps {
   authUser?: KrutixUserItem | null;
   onOpenAuthModal?: (intent: 'login' | 'register') => void;
   onLogout?: () => void;
+  onLogoutAll?: () => void;
   onClose: () => void;
   onUpdate: (patch: DeepPartial<BhaiAISettings>) => Promise<void>;
   onReset: () => Promise<void>;
@@ -214,6 +217,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   authUser = null,
   onOpenAuthModal,
   onLogout,
+  onLogoutAll,
   onClose,
   onUpdate,
   onReset,
@@ -237,6 +241,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
   const [editingMemoryDraft, setEditingMemoryDraft] = useState('');
   const [confirmClearMemories, setConfirmClearMemories] = useState(false);
+
+  const [sessionsList, setSessionsList] = useState<KrutixSessionEntry[]>([]);
+  const [sessionsNotice, setSessionsNotice] = useState<string | null>(null);
+  const [sessionsBusy, setSessionsBusy] = useState(false);
+
+  useEffect(() => {
+    if (!authUser || section !== 'personalization') return;
+    let cancelled = false;
+    api
+      .listAuthSessions()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.sessions)) {
+          setSessionsList(res.sessions);
+        }
+      })
+      .catch(() => {
+        /* ignore optional session telemetry error */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, section]);
+
+  const handleRevokeOtherSessions = async () => {
+    if (sessionsBusy) return;
+    setSessionsBusy(true);
+    setSessionsNotice(null);
+    try {
+      const res = await api.revokeOtherAuthSessions();
+      if (Array.isArray(res?.sessions)) {
+        setSessionsList(res.sessions);
+      }
+      const revoked = res?.revoked_count ?? 0;
+      setSessionsNotice(
+        revoked > 0
+          ? `Signed out ${revoked} other device session${revoked === 1 ? '' : 's'}.`
+          : 'No other active device sessions found.',
+      );
+    } catch (err) {
+      setSessionsNotice(
+        err instanceof Error ? err.message : 'Could not revoke other sessions.',
+      );
+    } finally {
+      setSessionsBusy(false);
+    }
+  };
 
   const handleRefreshModels = async () => {
     if (refreshingModels) return;
@@ -682,56 +732,95 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   hint="Chats, memories, uploads, and workspaces are isolated strictly per KRUTIX account."
                 >
                   {authUser ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white"
-                          style={{ background: 'var(--dia-gradient-cta)' }}
-                        >
-                          {(authUser.name || authUser.email || 'K').slice(0, 1).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className="truncate text-xs font-semibold"
-                              style={{ color: 'var(--dia-text-primary)' }}
-                            >
-                              {authUser.name}
-                            </span>
-                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                              <ShieldCheck size={11} />
-                              KRUTIX Verified
-                            </span>
+                    <div className="divide-y" style={{ borderColor: 'var(--dia-border-subtle)' }}>
+                      <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white"
+                            style={{ background: 'var(--dia-gradient-cta)' }}
+                          >
+                            {(authUser.name || authUser.email || 'K').slice(0, 1).toUpperCase()}
                           </div>
-                          <p
-                            className="truncate text-[11px]"
-                            style={{ color: 'var(--dia-text-muted)' }}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="truncate text-xs font-semibold"
+                                style={{ color: 'var(--dia-text-primary)' }}
+                              >
+                                {authUser.name}
+                              </span>
+                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                                <ShieldCheck size={11} />
+                                KRUTIX Verified
+                              </span>
+                            </div>
+                            <p
+                              className="truncate text-[11px]"
+                              style={{ color: 'var(--dia-text-muted)' }}
+                            >
+                              {authUser.email}
+                            </p>
+                            <p
+                              className="mt-0.5 inline-flex items-center gap-1 text-[10px]"
+                              style={{ color: 'var(--dia-text-dim)' }}
+                            >
+                              <Lock size={10} />
+                              Private account scope active ({persistedChatCount} isolated chat
+                              {persistedChatCount === 1 ? '' : 's'})
+                            </p>
+                          </div>
+                        </div>
+                        {onLogout && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onLogout();
+                              onClose();
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
                           >
-                            {authUser.email}
+                            <LogOut size={13} />
+                            Sign out
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                        <div>
+                          <div className="text-xs font-medium">
+                            Active Sessions ({sessionsList.length > 0 ? sessionsList.length : 1})
+                          </div>
+                          <p className="text-[11px]" style={{ color: 'var(--dia-text-dim)' }}>
+                            {sessionsNotice ??
+                              'Revoke sessions on other browsers or sign out everywhere.'}
                           </p>
-                          <p
-                            className="mt-0.5 inline-flex items-center gap-1 text-[10px]"
-                            style={{ color: 'var(--dia-text-dim)' }}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={sessionsBusy}
+                            onClick={() => void handleRevokeOtherSessions()}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border px-2.5 py-1.5 text-[11px] font-medium transition hover:bg-white/10 disabled:opacity-50"
+                            style={{ borderColor: 'var(--dia-border)' }}
                           >
-                            <Lock size={10} />
-                            Private account scope active ({persistedChatCount} isolated chat
-                            {persistedChatCount === 1 ? '' : 's'})
-                          </p>
+                            <Lock size={12} />
+                            Sign out other devices
+                          </button>
+                          {onLogoutAll && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onLogoutAll();
+                                onClose();
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--dia-radius-control)] border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/20"
+                            >
+                              <LogOut size={12} />
+                              Sign out all devices
+                            </button>
+                          )}
                         </div>
                       </div>
-                      {onLogout && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onLogout();
-                            onClose();
-                          }}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--dia-radius-control)] border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
-                        >
-                          <LogOut size={13} />
-                          Sign out
-                        </button>
-                      )}
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-3 p-4">

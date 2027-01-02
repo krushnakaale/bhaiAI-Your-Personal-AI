@@ -29,6 +29,7 @@ from app.schemas.auth import (
     KrutixCallbackRequest,
     KrutixSecretRequest,
     KrutixSecretResponse,
+    KrutixSessionsSummaryResponse,
 )
 from app.schemas.chat import (
     AttachmentItem,
@@ -130,6 +131,21 @@ def _rate_limiter(request: Request) -> SlidingWindowRateLimiter:
     return request.app.state.auth_rate_limiter
 
 
+def _api_limiter(request: Request) -> SlidingWindowRateLimiter:
+    return request.app.state.api_rate_limiter
+
+
+def _enforce_rate_limit(limiter: SlidingWindowRateLimiter, key: str) -> None:
+    try:
+        limiter.check_and_consume(key)
+    except KrutixAuthError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=str(exc),
+            headers={"Retry-After": "60"} if exc.status_code == 429 else None,
+        ) from exc
+
+
 def _owner_id(request: Request) -> str:
     token = request.cookies.get(SESSION_COOKIE_NAME)
     user = _krutix_auth(request).get_user_for_session(token)
@@ -225,10 +241,7 @@ def get_krutix_authorize_url(
     state: str = Query(min_length=8, max_length=500),
     intent: AuthIntent = Query(default="login"),
 ) -> KrutixAuthorizeUrlResponse:
-    try:
-        _rate_limiter(request).check_and_consume(f"url:{_client_ip(request)}")
-    except KrutixAuthError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    _enforce_rate_limit(_rate_limiter(request), f"url:{_client_ip(request)}")
     auth_repo = _krutix_auth(request)
     status = auth_repo.build_status(user=None, credentials=_creds(request))
     if not status.sso_configured:
@@ -254,8 +267,8 @@ async def exchange_krutix_callback(
     payload: KrutixCallbackRequest,
 ) -> KrutixAuthStatusResponse:
     auth_repo = _krutix_auth(request)
+    _enforce_rate_limit(_rate_limiter(request), f"cb:{_client_ip(request)}")
     try:
-        _rate_limiter(request).check_and_consume(f"cb:{_client_ip(request)}")
         session_token, user = await auth_repo.exchange_code(
             code=payload.code,
             redirect_uri=payload.redirect_uri,
@@ -291,16 +304,60 @@ def logout_krutix_session(request: Request, response: Response) -> KrutixAuthSta
     return auth_repo.build_status(user=None, credentials=_creds(request))
 
 
+@router.get("/auth/sessions", response_model=KrutixSessionsSummaryResponse)
+def list_auth_sessions(request: Request) -> KrutixSessionsSummaryResponse:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    auth_repo = _krutix_auth(request)
+    user = auth_repo.get_user_for_session(token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required to inspect active sessions.")
+    sessions = auth_repo.list_active_sessions(user.id, current_raw_token=token)
+    return KrutixSessionsSummaryResponse(active_count=len(sessions), sessions=sessions)
+
+
+@router.post("/auth/sessions/revoke-others", response_model=KrutixSessionsSummaryResponse)
+def revoke_other_auth_sessions(request: Request) -> KrutixSessionsSummaryResponse:
+    _enforce_rate_limit(_rate_limiter(request), f"sess:{_client_ip(request)}")
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    auth_repo = _krutix_auth(request)
+    user = auth_repo.get_user_for_session(token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required to manage sessions.")
+    revoked = auth_repo.revoke_user_sessions(user.id, exclude_raw_token=token)
+    sessions = auth_repo.list_active_sessions(user.id, current_raw_token=token)
+    return KrutixSessionsSummaryResponse(
+        active_count=len(sessions),
+        revoked_count=revoked,
+        sessions=sessions,
+    )
+
+
+@router.post("/auth/logout-all", response_model=KrutixAuthStatusResponse)
+def logout_all_auth_sessions(request: Request, response: Response) -> KrutixAuthStatusResponse:
+    _enforce_rate_limit(_rate_limiter(request), f"sess:{_client_ip(request)}")
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    auth_repo = _krutix_auth(request)
+    user = auth_repo.get_user_for_session(token)
+    if user is not None:
+        auth_repo.revoke_user_sessions(user.id)
+    cookie_kwargs = _session_cookie_kwargs(request)
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path=cookie_kwargs["path"],
+        samesite=cookie_kwargs["samesite"],
+        secure=cookie_kwargs["secure"],
+        httponly=cookie_kwargs["httponly"],
+    )
+    return auth_repo.build_status(user=None, credentials=_creds(request))
+
+
 @router.post("/auth/krutix/secret", response_model=KrutixSecretResponse)
 def save_krutix_secret(
     request: Request,
     payload: KrutixSecretRequest,
 ) -> KrutixSecretResponse:
     _require_operator(request)
-    try:
-        _rate_limiter(request).check_and_consume(f"sec:{_client_ip(request)}")
-    except KrutixAuthError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    _enforce_rate_limit(_rate_limiter(request), f"sec:{_client_ip(request)}")
     clean = payload.client_secret.strip()
     if len(clean) < 16:
         raise HTTPException(status_code=400, detail="KRUTIX SSO client secret must be at least 16 characters.")
@@ -785,6 +842,7 @@ async def upload_attachment(
     request: Request,
     filename: str = Query(default="attachment", min_length=1, max_length=200),
 ) -> AttachmentItem:
+    _enforce_rate_limit(_api_limiter(request), f"up:{_client_ip(request)}")
     owner_id = _owner_id(request)
     if is_auth_required_for_uploads() and owner_id == "guest":
         raise HTTPException(
@@ -853,6 +911,7 @@ async def generate_image(
     request: Request,
     payload: ImageGenerateRequest,
 ) -> ImageGenerateResponse:
+    _enforce_rate_limit(_api_limiter(request), f"img:{_client_ip(request)}")
     owner_id = _owner_id(request)
     repo = _repo(request)
     settings = repo.get(owner_id=owner_id)
@@ -896,12 +955,18 @@ async def generate_image(
 
 @router.post("/chat/cancel/{request_id}")
 def cancel_chat(request: Request, request_id: str) -> dict[str, Any]:
-    cancelled = _streams(request).cancel(request_id)
+    owner_id = _owner_id(request)
+    try:
+        cancelled = _streams(request).cancel(request_id, owner_id=owner_id)
+    except PermissionError as exc:
+        security_logger.warning("stream_cancel_forbidden request_id=%s owner_id=%s", request_id, owner_id)
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     return {"request_id": request_id, "cancelled": cancelled}
 
 
 @router.post("/chat/stream")
 async def chat_stream(request: Request, payload: ChatStreamRequest) -> StreamingResponse:
+    _enforce_rate_limit(_api_limiter(request), f"chat:{_client_ip(request)}")
     owner_id = _owner_id(request)
     repo = _repo(request)
     settings = repo.get(owner_id=owner_id)
@@ -970,7 +1035,11 @@ async def chat_stream(request: Request, payload: ChatStreamRequest) -> Streaming
             except UploadValidationError as exc:
                 raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    cancel_event = registry.register(req_id)
+    try:
+        cancel_event = registry.register(req_id, owner_id=owner_id)
+    except PermissionError as exc:
+        security_logger.warning("stream_register_forbidden request_id=%s owner_id=%s", req_id, owner_id)
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     memory_snippets: list[str] = []
     if settings.memory.enabled:
         latest_user_text = next(

@@ -138,6 +138,18 @@ def _normalize_mime(raw_mime: str | None) -> str:
     return MIME_ALIASES.get(head, head)
 
 
+def _has_valid_image_magic(mime_type: str, data: bytes) -> bool:
+    if mime_type == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime_type == "image/jpeg":
+        return data.startswith(b"\xff\xd8\xff")
+    if mime_type == "image/gif":
+        return data.startswith(b"GIF87a") or data.startswith(b"GIF89a")
+    if mime_type == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return False
+
+
 def classify_upload(filename: str, content_type: str | None, data: bytes) -> tuple[AttachmentKind, str]:
     ext = Path(filename).suffix.lower()
     mime = _normalize_mime(content_type)
@@ -150,6 +162,11 @@ def classify_upload(filename: str, content_type: str | None, data: bytes) -> tup
     if ext in IMAGE_MIMES or (mime in IMAGE_MIMES.values() and not ext):
         resolved_mime = IMAGE_MIMES.get(ext, mime)
         if resolved_mime in IMAGE_MIMES.values():
+            if not _has_valid_image_magic(resolved_mime, data):
+                raise UploadValidationError(
+                    f"The uploaded file '{filename}' does not match a valid {resolved_mime} signature.",
+                    415,
+                )
             return ("image", resolved_mime)
 
     if ext in AUDIO_MIMES or (mime.startswith("audio/") and mime != "audio/"):
@@ -237,8 +254,12 @@ class UploadStore:
     def _safe_paths(self, attachment_id: str) -> tuple[Path, Path]:
         clean_id = self._validate_id(attachment_id)
         root = self._dir.resolve()
-        meta_path = (root / f"{clean_id}.meta.json").resolve()
-        bin_path = (root / f"{clean_id}.bin").resolve()
+        raw_meta = root / f"{clean_id}.meta.json"
+        raw_bin = root / f"{clean_id}.bin"
+        if raw_meta.is_symlink() or raw_bin.is_symlink():
+            raise UploadValidationError("Invalid attachment symlink.", 403)
+        meta_path = raw_meta.resolve()
+        bin_path = raw_bin.resolve()
         if not meta_path.is_relative_to(root) or not bin_path.is_relative_to(root):
             raise UploadValidationError("Invalid attachment path.", 400)
         return meta_path, bin_path

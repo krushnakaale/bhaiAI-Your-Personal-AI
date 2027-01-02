@@ -1581,4 +1581,119 @@ describe('bhaiAI Cloud AI (Google Gemini Primary)', () => {
     await user.click(within(searchDialog).getByRole('button', { name: /Restore/i }));
     expect(within(searchDialog).getByRole('button', { name: 'Active (2)' })).toBeInTheDocument();
   });
+
+  it('displays active sessions in Settings Profile & Security and supports revoking other or all devices', async () => {
+    let activeUser: {
+      id: string;
+      name: string;
+      email: string;
+      email_verified: boolean;
+      provider: string;
+      joined_at: string;
+      last_login_at: string;
+    } | null = {
+      id: 'usr_krushna',
+      name: 'Krushna',
+      email: 'krushna@krutix-tech.example',
+      email_verified: true,
+      provider: 'google',
+      joined_at: '2026-12-29T17:00:00.000Z',
+      last_login_at: '2027-01-02T09:00:00.000Z',
+    };
+    let sessions = [
+      {
+        session_id: 'sess_cur1',
+        created_at: '2027-01-02T09:00:00.000Z',
+        expires_at: '2027-01-16T09:00:00.000Z',
+        current: true,
+      },
+      {
+        session_id: 'sess_oth2',
+        created_at: '2027-01-01T12:00:00.000Z',
+        expires_at: '2027-01-15T12:00:00.000Z',
+        current: false,
+      },
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/auth/session')) {
+          return new Response(
+            JSON.stringify({
+              authenticated: Boolean(activeUser),
+              user: activeUser,
+              sso_configured: true,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/auth/sessions')) {
+          return new Response(
+            JSON.stringify({ active_count: sessions.length, sessions }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/auth/sessions/revoke-others') && init?.method === 'POST') {
+          const before = sessions.length;
+          sessions = sessions.filter((s) => s.current);
+          return new Response(
+            JSON.stringify({
+              active_count: sessions.length,
+              revoked_count: before - sessions.length,
+              sessions,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/auth/logout-all') && init?.method === 'POST') {
+          activeUser = null;
+          sessions = [];
+          return new Response(
+            JSON.stringify({ authenticated: false, user: null, sso_configured: true }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/conversations/sync') || url.endsWith('/api/conversations')) {
+          return new Response(JSON.stringify({ conversations: [], count: 0 }), { status: 200 });
+        }
+        if (url.endsWith('/api/settings')) {
+          return new Response(JSON.stringify(DEFAULT_SETTINGS), { status: 200 });
+        }
+        if (url.endsWith('/api/providers/status')) {
+          return new Response(JSON.stringify(READY_GEMINI_STATUS), { status: 200 });
+        }
+        if (url.endsWith('/api/usage')) {
+          return new Response(JSON.stringify(EMPTY_USAGE), { status: 200 });
+        }
+        if (url.endsWith('/api/pollinations/status')) {
+          return new Response(JSON.stringify({ configured: false, ok: false, saved: false, message: 'OK', models: [] }), { status: 200 });
+        }
+        if (url.includes('/api/memories') || url.endsWith('/api/projects')) {
+          return new Response(JSON.stringify({ memories: [], projects: [], count: 0 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByText('krushna@krutix-tech.example');
+    const profileBtn = screen.getByRole('button', { name: 'Open Profile and Settings' });
+    await user.click(profileBtn);
+    const settingsDialog = await screen.findByRole('dialog', { name: 'Settings' });
+
+    expect(await within(settingsDialog).findByText('Active Sessions (2)')).toBeInTheDocument();
+    await user.click(within(settingsDialog).getByRole('button', { name: 'Sign out other devices' }));
+    expect(await within(settingsDialog).findByText('Active Sessions (1)')).toBeInTheDocument();
+    expect(within(settingsDialog).getByText(/Signed out 1 other device session/i)).toBeInTheDocument();
+
+    await user.click(within(settingsDialog).getByRole('button', { name: 'Sign out all devices' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole('button', { name: /Sign in/i })).toBeInTheDocument();
+  });
 });

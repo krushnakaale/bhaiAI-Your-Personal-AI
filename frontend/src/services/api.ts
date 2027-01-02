@@ -9,6 +9,7 @@ import type {
   ImageQuality,
   ImageStylePreset,
   KrutixAuthStatusResponse,
+  KrutixSessionsSummaryResponse,
   MemoriesListResponse,
   MemoryCategory,
   MemoryItem,
@@ -125,6 +126,14 @@ export const api = {
     }),
   logoutAuthSession: () =>
     requestJson<KrutixAuthStatusResponse>('/auth/logout', { method: 'POST' }),
+  listAuthSessions: () =>
+    requestJson<KrutixSessionsSummaryResponse>('/auth/sessions', { cache: 'no-store' }),
+  revokeOtherAuthSessions: () =>
+    requestJson<KrutixSessionsSummaryResponse>('/auth/sessions/revoke-others', {
+      method: 'POST',
+    }),
+  logoutAllAuthSessions: () =>
+    requestJson<KrutixAuthStatusResponse>('/auth/logout-all', { method: 'POST' }),
   getSettings: () => requestJson<BhaiAISettings>('/settings', { cache: 'no-store' }),
   patchSettings: (patch: DeepPartial<BhaiAISettings>) =>
     requestJson<BhaiAISettings>('/settings', {

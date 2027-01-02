@@ -97,6 +97,7 @@ export default function App() {
     beginKrutixAuth,
     completeKrutixCallback,
     logout,
+    logoutAll,
   } = useAuthStore();
 
   const {
@@ -522,6 +523,7 @@ export default function App() {
             openAuthModal(intent);
           }}
           onLogout={() => void logout()}
+          onLogoutAll={() => void logoutAll()}
           onClose={closeDrawer}
           onUpdate={updateSettings}
           onReset={resetSettings}

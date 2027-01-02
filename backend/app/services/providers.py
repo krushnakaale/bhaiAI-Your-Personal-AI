@@ -198,20 +198,26 @@ class StreamTokenEvent:
 
 
 class ActiveStreamRegistry:
-    """Tracks active streaming requests so users can abort generation cleanly."""
+    """Tracks active streaming requests scoped by owner so users can only abort their own streams."""
 
     def __init__(self) -> None:
-        self._events: dict[str, asyncio.Event] = {}
+        self._events: dict[str, tuple[asyncio.Event, str]] = {}
 
-    def register(self, request_id: str) -> asyncio.Event:
+    def register(self, request_id: str, owner_id: str = "guest") -> asyncio.Event:
+        existing = self._events.get(request_id)
+        if existing is not None and existing[1] != owner_id:
+            raise PermissionError("Stream request ID is already owned by another session.")
         evt = asyncio.Event()
-        self._events[request_id] = evt
+        self._events[request_id] = (evt, owner_id)
         return evt
 
-    def cancel(self, request_id: str) -> bool:
-        evt = self._events.get(request_id)
-        if evt is None:
+    def cancel(self, request_id: str, owner_id: str = "guest") -> bool:
+        entry = self._events.get(request_id)
+        if entry is None:
             return False
+        evt, stream_owner = entry
+        if stream_owner != owner_id:
+            raise PermissionError("Cannot cancel a stream owned by another account.")
         evt.set()
         return True
 

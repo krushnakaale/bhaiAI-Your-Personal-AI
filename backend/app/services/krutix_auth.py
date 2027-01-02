@@ -10,11 +10,16 @@ import time
 import secrets
 
 import httpx
-from sqlalchemy import delete
+from sqlalchemy import desc, delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db import KrutixUserRecord, UserSessionRecord
-from app.schemas.auth import AuthIntent, KrutixAuthStatusResponse, KrutixUserItem
+from app.schemas.auth import (
+    AuthIntent,
+    KrutixAuthStatusResponse,
+    KrutixSessionEntry,
+    KrutixUserItem,
+)
 from app.security.credentials import CredentialStore
 from app.services.identity_provider import (
     CALLBACK_PATH,
@@ -87,11 +92,19 @@ class SlidingWindowRateLimiter:
         now = time.monotonic()
         cutoff = now - self._window_sec
         with self._lock:
+            if len(self._buckets) > 1024:
+                stale = [
+                    k
+                    for k, times in self._buckets.items()
+                    if not any(ts > cutoff for ts in times)
+                ]
+                for k in stale:
+                    self._buckets.pop(k, None)
             entries = [ts for ts in self._buckets.get(key, []) if ts > cutoff]
             if len(entries) >= self._max_requests:
                 self._buckets[key] = entries
                 raise IdentityProviderError(
-                    "Too many authentication attempts. Please wait a minute and retry.",
+                    "Too many requests. Please wait a minute and retry.",
                     status_code=429,
                     code="RATE_LIMITED",
                 )
@@ -172,6 +185,72 @@ class IdentitySessionRepository:
                 )
                 session.commit()
                 return int(result.rowcount or 0)
+
+    def list_active_sessions(
+        self,
+        user_id: str,
+        current_raw_token: str | None = None,
+    ) -> list[KrutixSessionEntry]:
+        now_iso = _now_utc().isoformat()
+        current_hash = (
+            _hash_token(current_raw_token.strip())
+            if current_raw_token and current_raw_token.strip()
+            else ""
+        )
+        with self._lock:
+            with self._session_factory() as session:
+                session.execute(
+                    delete(UserSessionRecord).where(
+                        UserSessionRecord.user_id == user_id,
+                        UserSessionRecord.expires_at <= now_iso,
+                    )
+                )
+                session.commit()
+                rows = session.scalars(
+                    select(UserSessionRecord)
+                    .where(
+                        UserSessionRecord.user_id == user_id,
+                        UserSessionRecord.expires_at > now_iso,
+                    )
+                    .order_by(desc(UserSessionRecord.created_at))
+                ).all()
+                return [
+                    KrutixSessionEntry(
+                        session_id=row.token_hash[:8],
+                        created_at=row.created_at,
+                        expires_at=row.expires_at,
+                        current=bool(current_hash and row.token_hash == current_hash),
+                    )
+                    for row in rows
+                ]
+
+    def revoke_user_sessions(
+        self,
+        user_id: str,
+        *,
+        exclude_raw_token: str | None = None,
+    ) -> int:
+        keep_hash = (
+            _hash_token(exclude_raw_token.strip())
+            if exclude_raw_token and exclude_raw_token.strip()
+            else ""
+        )
+        with self._lock:
+            with self._session_factory() as session:
+                stmt = delete(UserSessionRecord).where(UserSessionRecord.user_id == user_id)
+                if keep_hash:
+                    stmt = stmt.where(UserSessionRecord.token_hash != keep_hash)
+                result = session.execute(stmt)
+                session.commit()
+                revoked_count = int(result.rowcount or 0)
+                if revoked_count > 0:
+                    security_logger.info(
+                        "sessions_revoked user_id=%s count=%s keep_current=%s",
+                        user_id,
+                        revoked_count,
+                        bool(keep_hash),
+                    )
+                return revoked_count
 
     def _upsert_user_and_session(self, identity: ExternalIdentity) -> tuple[str, KrutixUserItem]:
         now = _now_utc()

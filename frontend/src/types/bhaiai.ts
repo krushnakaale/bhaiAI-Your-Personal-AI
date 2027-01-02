@@ -321,6 +321,19 @@ export interface KrutixAuthStatusResponse {
   sso_configured: boolean;
 }
 
+export interface KrutixSessionEntry {
+  session_id: string;
+  created_at: string;
+  expires_at: string;
+  current: boolean;
+}
+
+export interface KrutixSessionsSummaryResponse {
+  active_count: number;
+  revoked_count?: number;
+  sessions: KrutixSessionEntry[];
+}
+
 export type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
 };
